@@ -147,7 +147,17 @@ const UPG = [
   { id:'heal',   name:'修复协议', tag:'普通', col:'#a0ff9e', max:2,
     desc:'每通关一层恢复 1 点生命（最多 5）。' },
   { id:'swarm',  name:'星虫',     tag:'稀有', col:'#ff9ff3', max:3,
-    desc:'激光击中砖块有 20% 概率生成一颗临时球。' }
+    desc:'激光击中砖块有 20% 概率生成一颗临时球。' },
+  { id:'magnet',    name:'引力磁场', tag:'普通', col:'#7cf6ff', max:2,
+    desc:'胶囊掉率 +60%，胶囊会朝球拍缓缓漂来。' },
+  { id:'overdrive', name:'超载射线', tag:'普通', col:'#ff9a9a', max:3,
+    desc:'激光射速 +25%，激光伤害 +1。' },
+  { id:'tempo',     name:'节奏大师', tag:'稀有', col:'#ffd166', max:2,
+    desc:'连锁倍率升得更快（每 3 / 2 连击 +0.5）。' },
+  { id:'risk',      name:'赌徒之心', tag:'稀有', col:'#ff5ec4', max:2,
+    desc:'砖块得分 +45%，但球速也 +10%。' },
+  { id:'siphon',    name:'星能汲取', tag:'普通', col:'#a0ff9e', max:3,
+    desc:'每累计击碎 16 / 13 / 10 块砖，回复 1 点生命。' }
 ];
 const UPG_BY_ID = {};
 UPG.forEach(u => UPG_BY_ID[u.id] = u);
@@ -189,13 +199,14 @@ const CAMPAIGN = [
   { boss:true,      weather:'none' }
 ];
 const ENDLESS_MAX = 100;               // 无限模式一共 100 层
-// 5 种首领：每人外观 / 技能 / 名字 / 弱点机制都不同
+// 5 种首领：每人外观 / 技能 / 名字 / 方位弱点都不同
+// 方位弱点：从指定方位击打到首领 → 额外伤害（不再是打某个点）
 const BOSSES = [
-  { name:'独眼核心', sub:'莫诺',   weak:'瞳孔 · 命中 ×2.2',   col:'#b06bff', col2:'#5ceeff' },
-  { name:'棱镜守卫', sub:'艾瑞斯', weak:'折射光球 · 命中 ×3', col:'#22d3ee', col2:'#ffffff' },
-  { name:'双生假面', sub:'双子',   weak:'发光半脸 · 命中 ×2.4', col:'#ff5ec4', col2:'#5ceeff' },
-  { name:'熔核巨像', sub:'弗尔甘', weak:'暴露核心 · 命中即死', col:'#ff7a3d', col2:'#ffd166' },
-  { name:'蜂巢母舰', sub:'维丝帕', weak:'三枚虫卵 · 命中 ×2.5', col:'#a3e635', col2:'#c084fc' }
+  { name:'独眼核心', sub:'莫诺',   weak:'上方 · 命中 ×2.2',   weakTag:'上方×2.2',   col:'#b06bff', col2:'#5ceeff' },
+  { name:'棱镜守卫', sub:'艾瑞斯', weak:'旋转方位 · 命中 ×3', weakTag:'旋转×3',     col:'#22d3ee', col2:'#ffffff' },
+  { name:'双生假面', sub:'双子',   weak:'发光半脸 · 命中 ×2.4', weakTag:'发光侧×2.4', col:'#ff5ec4', col2:'#5ceeff' },
+  { name:'熔核巨像', sub:'弗尔甘', weak:'下方 · 命中 ×2.5',   weakTag:'下方×2.5',   col:'#ff7a3d', col2:'#ffd166' },
+  { name:'蜂巢母舰', sub:'维丝帕', weak:'右侧 · 命中 ×2.5',   weakTag:'右侧×2.5',   col:'#a3e635', col2:'#c084fc' }
 ];
 function bossKindFor(n){
   if (G.runMode === 'campaign' || G.runMode === 'daily'){
@@ -244,7 +255,9 @@ const BALL_SKINS = [
   { name:'金珠', unlock:15, core:'#fff8cf', glow:'#ffd166', trail:'#ffcf4a', hit:'#ffd166', style:'spark' },
   { name:'霓虹', unlock:30, core:'#ffffff', glow:'#ff5ec4', trail:'#5ceeff', hit:'#ff5ec4', style:'neon' },
   { name:'赤炎', unlock:50, core:'#fff1c4', glow:'#ff7a3d', trail:'#ff6a2a', hit:'#ff9a3d', style:'ember' },
-  { name:'棱彩', unlock:75, core:'#ffffff', glow:'#a78bfa', trail:'#ffffff', hit:'#c58bff', style:'rainbow' }
+  { name:'棱彩', unlock:75, core:'#ffffff', glow:'#a78bfa', trail:'#ffffff', hit:'#c58bff', style:'rainbow' },
+  { name:'星河', unlock:90, core:'#eef2ff', glow:'#818cf8', trail:'#a5b4fc', hit:'#a5b4fc', style:'spark' },
+  { name:'极光', unlock:100, core:'#ffffff', glow:'#5eead4', trail:'#5eead4', hit:'#5eead4', style:'aurora' }
 ];
 const PADDLE_SKINS = [
   { name:'流光', unlock:0,  c1:'#38f0ff', c2:'#a78bfa', style:'glow' },
@@ -252,7 +265,9 @@ const PADDLE_SKINS = [
   { name:'烈焰', unlock:20, c1:'#ffb347', c2:'#ff3b5c', style:'flame' },
   { name:'翡翠', unlock:35, c1:'#8dffd2', c2:'#0f9b73', style:'jade' },
   { name:'雷霆', unlock:60, c1:'#ece5ff', c2:'#7c5cff', style:'thunder' },
-  { name:'龙纹', unlock:85, c1:'#ffe08a', c2:'#c0392b', style:'dragon' }
+  { name:'龙纹', unlock:85, c1:'#ffe08a', c2:'#c0392b', style:'dragon' },
+  { name:'星环', unlock:70, c1:'#a78bfa', c2:'#f472b6', style:'ring' },
+  { name:'虹光', unlock:100, c1:'#ff9ff3', c2:'#5ceeff', style:'prism' }
 ];
 function skinUnlocked(unlockLayer){
   return G.best >= unlockLayer;
@@ -346,8 +361,6 @@ const G = {
   bossKind: 0,
   bossSide: 0,
   bossSideT: 4.5,
-  coreOpenT: 0,
-  coreCycleT: 7,
   hiveT: 0,
   beamCd: 0.8,
   buff: { wide: 0, laser: 0, slow: 0 },
@@ -416,13 +429,15 @@ function stat(){
   const fxSpeed = (fx && fx.speedMul) || 1;
   const fxUlt = (fx && fx.ultMul) || 1;
   return {
-    speedMul: Math.pow(0.88, u.slow || 0) * Math.pow(1.18, u.c_speed || 0) * wMul * fxSpeed,
+    speedMul: Math.pow(0.88, u.slow || 0) * Math.pow(1.18, u.c_speed || 0) * wMul * fxSpeed * Math.pow(1.10, u.risk || 0),
     radius: Math.max(6, 9 + (u.big || 0) * 4 - (u.c_small || 0) * 2 + ((fx && fx.radiusAdd) || 0)),
     dmg: 1 + (u.big || 0) + Math.floor((u.pierce || 0) / 2) + (G.rageBonus || 0),
     pierce: (u.pierce || 0) > 0,
     crit: 0.20 * (u.crit || 0) + ((fx && fx.critAdd) || 0),
     ultMul: (1 + 0.40 * (u.ultq || 0)) * fxUlt,
     laser: (u.laser || 0) + (bf.laser > 0 ? 2 : 0),
+    laserDmg: u.overdrive || 0,                    // 超载射线：激光伤害加成
+    laserRate: 1 + 0.25 * (u.overdrive || 0),      // 超载射线：激光射速加成
     boom: u.boom || 0,
     split: 0.25 * (u.split || 0),
     shieldMax: u.shield || 0,
@@ -441,7 +456,8 @@ let shield = 0;
 G.rageBonus = 0;
 
 function comboMult(){
-  return Math.min(5, 1 + Math.floor(G.combo / 4) * 0.5);
+  const step = Math.max(2, 4 - (G.up.tempo || 0));   // 节奏大师：每 3 / 2 连击 +0.5
+  return Math.min(5, 1 + Math.floor(G.combo / step) * 0.5);
 }
 
 // 无限模式新手前几层给更宽的球拍
@@ -577,8 +593,6 @@ function buildLayer(n){
   G.bossPhase = 0;
   G.bossSide = 0;
   G.bossSideT = 4.5;
-  G.coreOpenT = 0;
-  G.coreCycleT = 7;
   G.hiveT = 0;
   G.beamCd = 0.8;
   G.layerPat = '';
@@ -632,8 +646,8 @@ function buildLayer(n){
   if (G.motion === 'bob') extra += ' · 浮动阵列';
   if (G.sceneFx) extra += ' · 场景：' + G.sceneFx.name;
 
-  const bossNm = cfg.boss ? (BOSSES[G.bossKind] || BOSSES[0]).name : '';
-  if (cfg.boss) showBanner(tag, '⚠ 首领来袭 · ' + bossNm + extra, '#ff6b8a', 2.2);
+  const bdef = cfg.boss ? (BOSSES[G.bossKind] || BOSSES[0]) : null;
+  if (cfg.boss) showBanner(tag, '⚠ 首领来袭 · ' + bdef.name + ' · 弱点：' + bdef.weakTag + extra, '#ff6b8a', 2.6);
   else showBanner(tag, zoneNames[(n - 1) % zoneNames.length] + extra, '#ffffff', 1.8);
 }
 
@@ -859,26 +873,58 @@ function buildBoss(n){
   }
 }
 
-// 首领弱点位置（世界坐标），供碰撞判定与绘制共用
-function bossWeakInfo(br){
+// 首领的方位弱点：'top' | 'bottom' | 'left' | 'right'
+function bossWeakSide(br){
   const kind = br.kind || 0;
+  if (kind === 0) return 'top';                       // 独眼核心：上方
+  if (kind === 1){                                    // 棱镜守卫：弱点方位每 3.2 秒顺时针旋转
+    const arr = ['top', 'right', 'bottom', 'left'];
+    return arr[Math.floor(G.t / 3.2) % 4];
+  }
+  if (kind === 2) return (G.bossSide || 0) === 0 ? 'left' : 'right'; // 双生假面：发光半脸
+  if (kind === 3) return 'bottom';                    // 熔核巨像：下方
+  return 'right';                                     // 蜂巢母舰：右侧
+}
+
+// 球从哪个方位撞到首领（按球心相对首领中心的位置判断）
+function bossHitSide(br, x, y){
   const cx = br.x + br.w / 2;
   const cy = br.y + br.h / 2 - 10;
-  if (kind === 0){
-    return { kind:'circle', x: cx, y: cy - 12, r: 20 };            // 瞳孔
+  const dx = x - cx, dy = y - cy;
+  if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? 'left' : 'right';
+  return dy < 0 ? 'top' : 'bottom';
+}
+
+// 在首领身上画出方位弱点标记（在首领局部坐标系中调用：0,0 为首领中心）
+function drawWeakMarker(side, w, h){
+  const pulse = 0.6 + 0.4 * Math.sin(G.t * 6);
+  let x = 0, y = 0, rot = 0;
+  if (side === 'top'){ x = 0; y = -h / 2 + 6; rot = 0; }
+  else if (side === 'bottom'){ x = 0; y = h / 2 - 8; rot = Math.PI; }
+  else if (side === 'left'){ x = -w / 2 + 8; y = 0; rot = -Math.PI / 2; }
+  else { x = w / 2 - 8; y = 0; rot = Math.PI / 2; }
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.shadowColor = '#ffd166';
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = 'rgba(255,209,102,' + (0.62 + 0.38 * pulse) + ')';
+  for (let k = 0; k < 2; k++){
+    const yy = -12 + k * 8 + pulse * 3;
+    ctx.beginPath();
+    ctx.moveTo(-12, yy); ctx.lineTo(0, yy + 10); ctx.lineTo(12, yy);
+    ctx.lineTo(12, yy + 5); ctx.lineTo(0, yy + 15); ctx.lineTo(-12, yy + 5);
+    ctx.closePath();
+    ctx.fill();
   }
-  if (kind === 1){
-    const a = G.t * 1.7;                                            // 旋转折射光球
-    return { kind:'circle', x: cx + Math.cos(a) * 78, y: cy - 6 + Math.sin(a) * 26, r: 19 };
-  }
-  if (kind === 2){
-    return { kind:'side', side: G.bossSide || 0 };                  // 发光半脸
-  }
-  if (kind === 3){
-    return { kind:'core', x: cx, y: cy - 2, r: 26, open: (G.coreOpenT || 0) > 0 }; // 胸口核心
-  }
-  const a0 = G.t * 1.1;                                             // 蜂巢三枚虫卵
-  return { kind:'orbit3', cx: cx, cy: cy, a0: a0, rx: 104, ry: 24, r: 17 };
+  ctx.restore();
+
+  const lp = side === 'top' ? [0, -h / 2 + 32]
+           : side === 'bottom' ? [0, h / 2 - 30]
+           : side === 'left' ? [-w / 2 + 44, 0]
+           : [w / 2 - 44, 0];
+  txt('弱点', lp[0], lp[1], 11, 'rgba(255,209,102,' + (0.62 + 0.38 * pulse) + ')', 'center', 800);
 }
 
 function bossMinions(){
@@ -970,7 +1016,7 @@ function killBrick(i){
   G.comboT = 2.2;
   const mult = comboMult();
   const fxScore = (G.sceneFx && G.sceneFx.scoreMul) || 1;
-  const scoreMult = mult * (G.weather === 'gold' ? 2 : 1) * fxScore;
+  const scoreMult = mult * (G.weather === 'gold' ? 2 : 1) * fxScore * (1 + 0.45 * (G.up.risk || 0));
   G.score += Math.round(10 * br.maxHp * scoreMult);
   G.ult = Math.min(1, G.ult + 0.020 * stat().ultMul * mult);
 
@@ -1001,7 +1047,6 @@ function killBrick(i){
     sfx(120, 0.5, 'sawtooth', 0.09, 0.4);
     G.beams = [];
     G.bullets = [];
-    G.coreOpenT = 0;
   } else {
     G.shake = Math.max(G.shake, 3);
   }
@@ -1073,8 +1118,22 @@ function killBrick(i){
     }
   }
 
-  // 道具胶囊掉落（星核必掉；场景能力「深海宝藏」可翻倍概率）
-  const capChance = 0.10 * ((G.sceneFx && G.sceneFx.capMul) || 1);
+  // 星能汲取：累计击碎一定数量砖块回血
+  if (G.up.siphon){
+    G.killCount = (G.killCount || 0) + 1;
+    const need = Math.max(8, 19 - G.up.siphon * 3);
+    if (G.killCount % need === 0 && G.lives < 5){
+      G.lives++;
+      G.parts.push({
+        isText: true, text: '+1 生命', x: G.paddle.x, y: G.paddle.y - 50,
+        vy: -55, life: 1.0, max: 1.0, color: '#a0ff9e', size: 16
+      });
+      sfx(880, 0.16, 'triangle', 0.06, 1.4);
+    }
+  }
+
+  // 道具胶囊掉落（星核必掉；场景能力「深海宝藏」/「引力磁场」可提升概率）
+  const capChance = 0.10 * ((G.sceneFx && G.sceneFx.capMul) || 1) * (1 + 0.6 * (G.up.magnet || 0));
   if (br.type !== 'boss' && (br.type === 'core' || Math.random() < capChance)){
     spawnCapsule(cx, cy);
   }
@@ -1171,38 +1230,14 @@ function stepBall(b, dt){
       burst(b.x, b.y, '#ff5ec4', 6, 0.8);
       sfx(880, 0.07, 'square', 0.05, 1.4);
     }
-    // 首领弱点判定
+    // 首领「方位弱点」判定：从弱点方位打中 → 额外伤害
     if (br.type === 'boss'){
       const kind = br.kind || 0;
-      const wk = bossWeakInfo(br);
-      const cx = br.x + br.w / 2;
-      if (wk.kind === 'circle' && Math.hypot(b.x - wk.x, b.y - wk.y) < wk.r + b.r * 0.4){
-        const mul = kind === 0 ? 2.2 : (kind === 4 ? 2.5 : 3);
-        dmg *= mul;
-        br.flash = 1;
-        ring(wk.x, wk.y, '#ffffff', 4, 46, 0.3);
-        burst(wk.x, wk.y, '#fff3c4', 10, 1.1);
-        G.parts.push({ isText:true, text:'弱点 ×' + mul + '!', x: wk.x, y: wk.y - 18, vy:-60, life:0.8, max:0.8, color:'#ffd166', size:15 });
-        sfx(1000, 0.1, 'triangle', 0.07, 1.6);
-      } else if (wk.kind === 'orbit3'){
-        let hitWeak = false;
-        for (let k = 0; k < 3; k++){
-          const a = wk.a0 + k * TAU / 3;
-          const wx = wk.cx + Math.cos(a) * wk.rx, wy = wk.cy + Math.sin(a) * wk.ry;
-          if (Math.hypot(b.x - wx, b.y - wy) < wk.r + b.r * 0.4){
-            hitWeak = true;
-            ring(wx, wy, '#a3e635', 4, 42, 0.3);
-            burst(wx, wy, '#d9f99d', 8, 1);
-          }
-        }
-        if (hitWeak){
-          dmg *= 2.5;
-          br.flash = 1;
-          G.parts.push({ isText:true, text:'巢穴 ×2.5!', x: b.x, y: b.y - 18, vy:-60, life:0.8, max:0.8, color:'#a3e635', size:15 });
-          sfx(1000, 0.1, 'triangle', 0.07, 1.6);
-        }
-      } else if (wk.kind === 'side'){
-        const onWeak = (wk.side === 0) ? (b.x < cx) : (b.x >= cx);
+      const weakSide = bossWeakSide(br);
+      if (kind === 2){
+        // 双生假面：打中发光半脸 ×2.4，打到护盾半脸只有 ×0.35
+        const cx = br.x + br.w / 2;
+        const onWeak = (weakSide === 'left') ? (b.x < cx) : (b.x >= cx);
         if (onWeak){
           dmg *= 2.4;
           br.flash = 1;
@@ -1215,21 +1250,16 @@ function stepBall(b, dt){
           G.parts.push({ isText:true, text:'格挡', x: b.x, y: b.y - 14, vy:-50, life:0.6, max:0.6, color: '#9aa8c7', size:12 });
           sfx(240, 0.05, 'square', 0.03, 0.7);
         }
-      } else if (wk.kind === 'core'){
-        if (wk.open && Math.hypot(b.x - wk.x, b.y - wk.y) < wk.r + b.r * 0.5){
-          // 核心暴露时击中：即死！
-          dmg = br.hp + 1;
+      } else {
+        const hitSide = bossHitSide(br, b.x, b.y);
+        if (hitSide === weakSide){
+          const mul = kind === 0 ? 2.2 : (kind === 1 ? 3 : 2.5);
+          dmg *= mul;
           br.flash = 1;
-          G.flash = 0.9;
-          G.shake = 26;
-          ring(wk.x, wk.y, '#ffd166', 10, 420, 0.6);
-          ring(wk.x, wk.y, '#ffffff', 4, 180, 0.4);
-          burst(wk.x, wk.y, '#ffe066', 26, 1.5);
-          G.parts.push({ isText:true, text:'核心直击 · 即死！', x: wk.x, y: wk.y - 28, vy:-46, life:1.5, max:1.5, color:'#ffd166', size:20 });
-          G.taunt = { text:'核心直击！一击秒杀首领！', t: 2.2, max: 2.2, color:'#ffd166' };
-          sfx(1400, 0.4, 'triangle', 0.1, 0.3);
-          sfx(220, 0.5, 'sawtooth', 0.08, 0.4);
-          vibrate(120);
+          ring(b.x, b.y, '#ffffff', 4, 44, 0.28);
+          burst(b.x, b.y, '#fff3c4', 9, 1.05);
+          G.parts.push({ isText:true, text:'弱点 ×' + mul + '!', x: b.x, y: b.y - 18, vy:-60, life:0.8, max:0.8, color:'#ffd166', size:15 });
+          sfx(1000, 0.1, 'triangle', 0.07, 1.6);
         }
       }
     }
@@ -1265,14 +1295,18 @@ function moveBall(b, dt){
 
 /* ================= 激光 / 陨石 / Boss ================= */
 function updateLasers(dt){
-  const lv = stat().laser;
+  const stL = stat();
+  const lv = stL.laser;
   if (lv > 0 && G.paddle.stun <= 0){
     G.laserCd = (G.laserCd || 0) - dt;
     if (G.laserCd <= 0){
-      G.laserCd = 0.75 / lv;
+      G.laserCd = 0.75 / lv / (stL.laserRate || 1);
       const offsets = lv >= 3 ? [-24, 24] : [0];
       for (const o of offsets){
-        G.lasers.push({ x: G.paddle.x + o, y: G.paddle.y - 10, vy: -760, dmg: 1 + Math.floor(lv / 2) });
+        G.lasers.push({
+          x: G.paddle.x + o, y: G.paddle.y - 10, vy: -760,
+          dmg: 1 + Math.floor(lv / 2) + (stL.laserDmg || 0)
+        });
       }
       sfx(1200, 0.04, 'square', 0.03, 0.7);
     }
@@ -1422,21 +1456,7 @@ function updateBoss(dt){
       sfx(880, 0.1, 'sine', 0.05, 1.3);
     }
   } else if (kind === 3){
-    // 熔核巨像：胸口核心周期性暴露，暴露期间命中核心 = 即死
-    if (G.coreOpenT > 0){
-      G.coreOpenT = Math.max(0, G.coreOpenT - dt);
-      if (G.coreOpenT === 0){
-        G.coreCycleT = phase === 0 ? 10 : (phase === 2 ? 6.5 : 8);
-      }
-    } else {
-      G.coreCycleT = (G.coreCycleT === undefined ? 7 : G.coreCycleT) - dt;
-      if (G.coreCycleT <= 0){
-        G.coreOpenT = 2.6;
-        ring(cx, cy, '#ffd166', 10, 120, 0.4);
-        showBanner('核心暴露！', '2.6 秒内用球击中胸口核心 → 即死', '#ffd166', 1.6);
-        sfx(1100, 0.2, 'triangle', 0.07, 1.5);
-      }
-    }
+    // 熔核巨像：重装慢速，靠重型陨石 + 阶段召唤小怪 + 二阶段弹幕压制
   } else if (kind === 4){
     // 蜂巢母舰：持续孵化小怪
     G.hiveT = (G.hiveT || 0) + dt;
@@ -1579,6 +1599,11 @@ function updateCapsules(dt){
   for (let i = G.capsules.length - 1; i >= 0; i--){
     const c = G.capsules[i];
     c.y += c.vy * dt;
+    // 引力磁场：胶囊缓缓朝球拍漂移
+    if ((G.up.magnet || 0) > 0 && c.y < p.y){
+      const pull = 60 + 40 * G.up.magnet;
+      c.x += clamp(p.x - c.x, -1, 1) * pull * dt;
+    }
     if (c.y > H + 30){ G.capsules.splice(i, 1); continue; }
     if (c.y + 14 >= p.y && c.y - 14 <= p.y + p.h &&
         c.x + 18 >= p.x - p.w / 2 && c.x - 18 <= p.x + p.w / 2){
@@ -1936,6 +1961,7 @@ function startRun(mode, startStage){
   G.bullets = [];
   G.portals = [];
   G.rageBonus = 0;
+  G.killCount = 0;
   G.paddle.x = W / 2;
   G.paddle.tx = W / 2;
   G.paddle.stun = 0;
@@ -2732,13 +2758,8 @@ function drawBoss(br){
     ctx.lineCap = 'butt';
   }
 
-  // 弱点提示：瞳孔外圈虚线圈
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255,209,102,' + (0.45 + 0.35 * Math.sin(G.t * 6)) + ')';
-  ctx.setLineDash([4, 4]);
-  ctx.lineWidth = 1.6;
-  ctx.beginPath(); ctx.arc(0, ey, 26, 0, TAU); ctx.stroke();
-  ctx.restore();
+  // 方位弱点标记：上方
+  drawWeakMarker('top', w, h);
 
   // 分段血条（带 33% / 66% 阶段刻度）
   const barW = w - 32, barH = 12;
@@ -2906,17 +2927,8 @@ function drawBossPrism(br){
   ctx.moveTo(bw / 2, -bh / 4); ctx.lineTo(-bw / 2, bh / 4);
   ctx.stroke();
 
-  // 弱点：旋转的折射光球
-  const wa = G.t * 1.7;
-  const wx = Math.cos(wa) * 78, wy = -6 + Math.sin(wa) * 26;
-  ctx.save();
-  ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 18;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(wx, wy, 10, 0, TAU); ctx.fill();
-  ctx.fillStyle = hexA('#ffd166', 0.85);
-  ctx.beginPath(); ctx.arc(wx, wy, 5, 0, TAU); ctx.fill();
-  ctx.restore();
-  weakHint(wx, wy, 21, '#ffd166');
+  // 方位弱点标记：每 3.2 秒顺时针旋转一格
+  drawWeakMarker(bossWeakSide(br), w, h);
 
   bossHPBar(br, ph, c1, c2, w, h);
   ctx.restore();
@@ -3034,7 +3046,6 @@ function drawBossColossus(br){
   const cx = br.x + w / 2, cy = br.y + h / 2 - 10;
   const p = clamp(br.flash, 0, 1);
   const jitter = p > 0 ? rand(-2.5, 2.5) : 0;
-  const open = (G.coreOpenT || 0) > 0;
 
   ctx.save();
   ctx.translate(cx + jitter, cy);
@@ -3114,38 +3125,21 @@ function drawBossColossus(br){
   ctx.moveTo(64, -24); ctx.lineTo(20, -16); ctx.lineTo(22, -9); ctx.lineTo(60, -15); ctx.closePath(); ctx.fill();
   ctx.restore();
 
-  // 胸口核心
+  // 胸甲（无核心机制，弱点在下方装甲）
   const coreY = -2;
-  if (open){
-    const pulse = 0.6 + 0.4 * Math.sin(G.t * 14);
-    ctx.save();
-    ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 26;
-    const cg = ctx.createRadialGradient(0, coreY, 2, 0, coreY, 26);
-    cg.addColorStop(0, '#ffffff');
-    cg.addColorStop(0.4, '#ffe066');
-    cg.addColorStop(1, hexA('#ff7a3d', 0.85));
-    ctx.fillStyle = cg;
-    ctx.beginPath(); ctx.arc(0, coreY, 21 + pulse * 2, 0, TAU); ctx.fill();
-    ctx.restore();
-    const frac = clamp((G.coreOpenT || 0) / 2.6, 0, 1);
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, coreY, 30, -Math.PI / 2, -Math.PI / 2 + TAU * frac);
-    ctx.stroke();
-    weakHint(0, coreY, 34, '#ffd166');
-    txt('核心 · 即死', 0, -54, 12, '#ffd166', 'center', 800);
-  } else {
-    ctx.fillStyle = '#1a0c0a';
-    ctx.beginPath(); ctx.arc(0, coreY, 22, 0, TAU); ctx.fill();
-    ctx.strokeStyle = hexA(c1, 0.7); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, coreY, 22, 0, TAU); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-15, coreY - 15); ctx.lineTo(15, coreY + 15);
-    ctx.moveTo(15, coreY - 15); ctx.lineTo(-15, coreY + 15);
-    ctx.stroke();
-    ctx.fillStyle = hexA(c2, 0.35 + 0.2 * Math.sin(G.t * 3));
-    ctx.beginPath(); ctx.arc(0, coreY, 6, 0, TAU); ctx.fill();
-  }
+  ctx.fillStyle = '#1a0c0a';
+  ctx.beginPath(); ctx.arc(0, coreY, 22, 0, TAU); ctx.fill();
+  ctx.strokeStyle = hexA(c1, 0.8); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, coreY, 22, 0, TAU); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-15, coreY - 15); ctx.lineTo(15, coreY + 15);
+  ctx.moveTo(15, coreY - 15); ctx.lineTo(-15, coreY + 15);
+  ctx.stroke();
+  ctx.fillStyle = hexA(c2, 0.55 + 0.25 * Math.sin(G.t * 3));
+  ctx.beginPath(); ctx.arc(0, coreY, 6, 0, TAU); ctx.fill();
+
+  // 方位弱点标记：下方
+  drawWeakMarker('bottom', w, h);
 
   bossHPBar(br, ph, c1, c2, w, h);
   ctx.restore();
@@ -3221,23 +3215,8 @@ function drawBossHive(br){
     ctx.fill();
   }
 
-  // 弱点：三枚环绕的发光虫卵
-  const a0 = G.t * 1.1;
-  for (let k = 0; k < 3; k++){
-    const a = a0 + k * TAU / 3;
-    const wx = Math.cos(a) * 104, wy = Math.sin(a) * 24;
-    ctx.save();
-    ctx.shadowColor = c1; ctx.shadowBlur = 18;
-    hexPath(wx, wy, 13, Math.PI / 6);
-    ctx.fillStyle = '#f7fee7';
-    ctx.fill();
-    ctx.strokeStyle = c1; ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = hexA(c2, 0.9);
-    ctx.beginPath(); ctx.arc(wx, wy, 4.5, 0, TAU); ctx.fill();
-    ctx.restore();
-    weakHint(wx, wy, 18, '#d9f99d');
-  }
+  // 方位弱点标记：右侧
+  drawWeakMarker('right', w, h);
 
   bossHPBar(br, ph, c1, c2, w, h);
   ctx.restore();
@@ -3359,6 +3338,25 @@ function drawPaddle(){
     }
     ctx.fillStyle = '#fff3c4';
     roundRect(x + 6, p.y + 2.5, p.w - 12, 2.4, 1.2); ctx.fill();
+  } else if (sk.style === 'ring'){
+    // 星环：中央光环 + 三颗星点
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(p.x, p.y + p.h / 2, 14, 5, 0, 0, TAU); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    for (let k = -1; k <= 1; k++){
+      ctx.beginPath(); ctx.arc(p.x + k * 36, p.y + p.h / 2, 2.2, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    roundRect(x + 8, p.y + 3, p.w - 16, 2, 1); ctx.fill();
+  } else if (sk.style === 'prism'){
+    // 虹光：三条流动彩虹线
+    const cols = ['#ff9ff3', '#ffe066', '#5ceeff'];
+    for (let k = 0; k < 3; k++){
+      ctx.fillStyle = cols[k];
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(G.t * 6 + k);
+      roundRect(x + 10, p.y + 3 + k * 3.2, p.w - 20, 1.8, 0.9); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   } else {
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     roundRect(x + 8, p.y + 3, p.w - 16, 2, 1);
@@ -3491,6 +3489,17 @@ function drawBalls(){
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.55, 0, TAU); ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(b.x - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.22, 0, TAU); ctx.fill();
+    } else if (style === 'aurora'){
+      // 极光：青绿→紫渐变核心 + 旋转色环
+      const hue = (G.t * 60) % 360;
+      const ag = ctx.createRadialGradient(b.x - b.r * 0.3, b.y - b.r * 0.3, 1, b.x, b.y, b.r);
+      ag.addColorStop(0, '#ffffff');
+      ag.addColorStop(0.45, '#5eead4');
+      ag.addColorStop(1, '#a78bfa');
+      ctx.fillStyle = ag;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'hsla(' + hue + ',90%,75%,0.8)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 2.6, G.t * 3, G.t * 3 + 2.2); ctx.stroke();
     } else {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fill();
@@ -3990,9 +3999,9 @@ function openSkins(){
   G.mode = 'skins';
 }
 function skinCardRect(section, i){
-  const w = 164, h = 68, gx = 10, gy = 8;
+  const w = 164, h = 62, gx = 10, gy = 6;
   const x0 = (W - (3 * w + 2 * gx)) / 2;
-  const top = section === 'ball' ? 150 : 338;
+  const top = section === 'ball' ? 130 : 362;
   const col = i % 3, row = Math.floor(i / 3);
   return { x: x0 + col * (w + gx), y: top + row * (h + gy), w: w, h: h };
 }
@@ -4073,42 +4082,42 @@ function drawSkinCard(r, item, equipped, unlocked, isBall){
   ctx.lineWidth = equipped ? 2.2 : 1.3;
   roundRect(r.x, r.y, r.w, r.h, 12); ctx.stroke();
 
-  if (isBall) drawMiniBall(r.x + 44, r.y + 34, 11, item);
-  else drawMiniPaddle(r.x + 42, r.y + 34, 54, 10, item);
+  if (isBall) drawMiniBall(r.x + 44, r.y + 31, 11, item);
+  else drawMiniPaddle(r.x + 42, r.y + 31, 54, 10, item);
 
-  txt(item.name, r.x + 80, r.y + 24, 16, unlocked ? '#ffffff' : 'rgba(200,210,230,0.75)', 'left', 800);
+  txt(item.name, r.x + 80, r.y + 21, 15, unlocked ? '#ffffff' : 'rgba(200,210,230,0.75)', 'left', 800);
   let st = '', stc = 'rgba(170,195,230,0.75)';
   if (equipped){ st = '已装备'; stc = '#ffd166'; }
   else if (unlocked){ st = '点击装备'; stc = 'rgba(140,230,255,0.85)'; }
   else { st = '无限第 ' + item.unlock + ' 层解锁'; stc = 'rgba(255,150,170,0.8)'; }
-  txt(st, r.x + 80, r.y + 47, 10.5, stc, 'left', 700);
+  txt(st, r.x + 80, r.y + 41, 10.5, stc, 'left', 700);
   ctx.restore();
 }
 function drawSkins(){
   ctx.fillStyle = 'rgba(3,5,12,0.93)';
   ctx.fillRect(0, 0, W, H);
-  txt('装 扮', W / 2, 62, 38, '#eafcff', 'center', 900);
-  txt('球 · 球拍 · 拖尾 · 击中特效 —— 到达指定无限层数解锁', W / 2, 102, 13, 'rgba(180,205,235,0.85)', 'center', 600);
+  txt('装 扮', W / 2, 52, 34, '#eafcff', 'center', 900);
+  txt('球 · 球拍 · 拖尾 · 击中特效 —— 到达指定无限层数解锁', W / 2, 88, 13, 'rgba(180,205,235,0.85)', 'center', 600);
 
   const curBall = ballSkinIdx();
   const curPad = paddleSkinIdx();
 
-  txt('球', 44, 134, 16, '#8fd8ff', 'left', 800);
+  txt('球', 44, 116, 15, '#8fd8ff', 'left', 800);
   BALL_SKINS.forEach((sk, i) => {
     drawSkinCard(skinCardRect('ball', i), sk, i === curBall, skinUnlocked(sk.unlock), true);
   });
 
-  txt('球拍', 44, 322, 16, '#8fd8ff', 'left', 800);
+  txt('球拍', 44, 348, 15, '#8fd8ff', 'left', 800);
   PADDLE_SKINS.forEach((sk, i) => {
     drawSkinCard(skinCardRect('paddle', i), sk, i === curPad, skinUnlocked(sk.unlock), false);
   });
 
   if (G.skinMsgT > 0){
-    txt(G.skinMsg, W / 2, 514, 15, '#ff7b9c', 'center', 800);
+    txt(G.skinMsg, W / 2, 584, 15, '#ff7b9c', 'center', 800);
   } else {
     const bs = BALL_SKINS[curBall], ps = PADDLE_SKINS[curPad];
-    txt('当前球：' + bs.name + '    当前球拍：' + ps.name, W / 2, 512, 14, 'rgba(255,209,102,0.9)', 'center', 700);
-    txt('解锁看「无限模式」到达层数 · 当前最深 第 ' + G.best + ' 层', W / 2, 538, 12, 'rgba(170,195,230,0.75)', 'center', 600);
+    txt('当前球：' + bs.name + '    当前球拍：' + ps.name, W / 2, 582, 14, 'rgba(255,209,102,0.9)', 'center', 700);
+    txt('解锁看「无限模式」到达层数 · 当前最深 第 ' + G.best + ' 层', W / 2, 606, 12, 'rgba(170,195,230,0.75)', 'center', 600);
   }
 
   const b = skinBackBtn();
