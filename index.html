@@ -399,6 +399,7 @@ const G = {
   portals: [],
   beams: [],
   bossKind: 0,
+  bossDown: false,
   bossSide: 0,
   bossSideT: 4.5,
   hiveT: 0,
@@ -667,6 +668,7 @@ function buildLayer(n){
   G.bossSideT = 4.5;
   G.hiveT = 0;
   G.beamCd = 0.8;
+  G.bossDown = false;
   G.aimX = 0;
   G.aiming = false;
   G.shardHits = 0;
@@ -1150,6 +1152,7 @@ function killBrick(i){
     sfx(120, 0.5, 'sawtooth', 0.09, 0.4);
     G.beams = [];
     G.bullets = [];
+    G.bossDown = true;              // 首领倒下 → 本关立即通关，剩余砖块/小怪不再需要清完
   } else {
     G.shake = Math.max(G.shake, 3);
   }
@@ -2564,6 +2567,25 @@ function update(dt){
   updateCapsules(sdt);
   updateBoss(sdt);
   cleanupBricks();
+
+  // 首领被击败即通关：剩余护卫砖 / 小怪一并清除（给少量加分和粒子效果）
+  if (G.bossDown && G.mode === 'play'){
+    G.bossDown = false;
+    const mult = comboMult();
+    for (const br of G.bricks){
+      const bx = br.x + br.w / 2, by = br.y + br.h / 2;
+      const c2 = brickColor(br);
+      burst(bx, by, c2, 8, 1);
+      debris(bx, by, c2, 6, br.w, br.h);
+      ring(bx, by, c2, 4, 42, 0.3);
+      G.score += Math.round(10 * br.maxHp * mult);
+    }
+    G.bricks.length = 0;
+    G.lasers.length = 0;
+    G.shards.length = 0;
+    G.bullets.length = 0;
+    G.beams = [];
+  }
 
   for (const br of G.bricks) br.flash = Math.max(0, br.flash - sdt * 4);
 
