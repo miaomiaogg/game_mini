@@ -434,6 +434,7 @@ const G = {
   pendingFromBlind: false,
   aiming: false,
   aimX: 0,
+  shardHits: 0,
   equip: { ball: 0, paddle: 0, trail: 0 },
   skinTab: 'ball',
   skinMsg: '',
@@ -668,6 +669,7 @@ function buildLayer(n){
   G.beamCd = 0.8;
   G.aimX = 0;
   G.aiming = false;
+  G.shardHits = 0;
   G.layerPat = '';
   G.buff = { wide: 0, laser: 0, slow: 0 };
 
@@ -940,9 +942,10 @@ function buildGrid(n, cfg){
 function buildBoss(n, forcedKind){
   const bw = 340, bh = 120;
   const isDailyBoss = G.runMode === 'daily';
-  const bhp = isDailyBoss ? 120
-    : (G.runMode === 'campaign' ? Math.round(30 + n * 2.5)
-       : (stageMode() ? 48 + n * 5 : Math.round(14 + n * 3.0)));
+  // 首领整体难度 ×0.75
+  const bhp = isDailyBoss ? 90
+    : (G.runMode === 'campaign' ? Math.round((30 + n * 2.5) * 0.75)
+       : (stageMode() ? Math.round((48 + n * 5) * 0.75) : Math.round((14 + n * 3.0) * 0.75)));
   const boss = makeBrick((W - bw) / 2, 170, bw, bh, bhp, 'boss');
   boss.kind = (forcedKind !== undefined) ? forcedKind : bossKindFor(n);
   G.bossKind = boss.kind;
@@ -1030,11 +1033,11 @@ function bossMinions(){
   // 狂暴阶段召唤 2~3 颗缓慢接近的小砖（仅装饰/目标）
   const boss = G.bricks.find(b => b.type === 'boss');
   if (!boss) return;
-  const n = 2 + Math.floor(Math.random() * 2);
+  const n = 1 + Math.floor(Math.random() * 2);
   for (let i = 0; i < n; i++){
     const wx = rand(40, W - 100);
     const m = makeBrick(wx, -30, 60, 22, 1, 'minion');
-    m.vy = 55;
+    m.vy = 44;
     G.bricks.push(m);
   }
   sfx(560, 0.15, 'square', 0.05, 1.0);
@@ -1461,12 +1464,21 @@ function updateShards(dt){
     if (s.y + s.r > p.y && s.y - s.r < p.y + p.h &&
         s.x + s.r > p.x - p.w / 2 && s.x - s.r < p.x + p.w / 2){
       G.shards.splice(i, 1);
-      burst(s.x, s.y, '#ff4d5e', 16, 1.2);
-      G.shake = 18;
-      G.paddle.stun = 0.55;
-      sfx(90, 0.3, 'sawtooth', 0.08, 0.4);
-      vibrate(60);
-      loseLife();
+      burst(s.x, s.y, '#ff4d5e', 14, 1.0);
+      G.shake = Math.max(G.shake, 10);
+      G.paddle.stun = Math.max(G.paddle.stun, 0.35);
+      sfx(110, 0.25, 'sawtooth', 0.06, 0.5);
+      vibrate(35);
+      // 陨石累计命中 3 次才扣 1 点护盾/生命
+      G.shardHits = (G.shardHits || 0) + 1;
+      G.parts.push({
+        isText: true, text: '陨石 ' + G.shardHits + '/3', x: p.x, y: p.y - 34,
+        vy: -55, life: 0.9, max: 0.9, color: '#ff8a8a', size: 15
+      });
+      if (G.shardHits >= 3){
+        G.shardHits = 0;
+        loseLife();
+      }
     }
   }
 }
@@ -1494,7 +1506,7 @@ function updateBoss(dt){
     }
   }
 
-  const speed = (kind === 3 ? 46 : (kind === 9 ? 80 : 62)) + Math.min(40, G.layer * 0.4) + phase * (10 + bt * 7);
+  const speed = ((kind === 3 ? 46 : (kind === 9 ? 80 : 62)) + Math.min(40, G.layer * 0.4) + phase * (10 + bt * 7)) * 0.78;
   boss.x += G.bossDir * speed * dt;
   if (boss.x < 40){ boss.x = 40; G.bossDir = 1; }
   if (boss.x + boss.w > W - 40){ boss.x = W - 40 - boss.w; G.bossDir = -1; }
@@ -1513,8 +1525,8 @@ function updateBoss(dt){
   else if (kind === 8) shardBase = 0;
   else if (kind === 9) shardBase = 2.2;
   if (shardBase > 0){
-    const slow = bt === 0 ? 1.7 : (bt === 1 ? 1.35 : 1);   // 早期首领陨石更稀疏
-    const interval = Math.max(0.6, (shardBase - phase * (0.25 + bt * 0.1)) * slow);
+    const slow = (bt === 0 ? 1.7 : (bt === 1 ? 1.35 : 1)) * 1.33;   // 整体再放慢 1/3
+    const interval = Math.max(0.7, (shardBase - phase * (0.25 + bt * 0.1)) * slow);
     if (G.bossT > interval){
       G.bossT = 0;
       const shots = (kind === 3 ? 2 : 1) + (bt >= 1 ? phase : 0);
@@ -1522,7 +1534,7 @@ function updateBoss(dt){
         const x = clamp(60 + (W - 120) * Math.random() + (s - (shots - 1) / 2) * 50, 40, W - 40);
         G.shards.push({
           x: x, y: boss.y + boss.h + 10,
-          vy: (kind === 3 ? 140 : 120) + phase * (15 + bt * 8),
+          vy: ((kind === 3 ? 140 : 120) + phase * (15 + bt * 8)) * 0.85,
           r: (kind === 3 ? 11 : 9) + phase * (bt >= 2 ? 2 : 1), rot: 0
         });
       }
@@ -1530,23 +1542,26 @@ function updateBoss(dt){
     }
   }
 
-  // 扇形弹幕：bt>=1（25 层以后）才启用；不同首领从不同阶段开始使用
+  // 扇形弹幕：bt>=1（25 层以后）才启用；弹数更少、更慢、射程有限（飞不到球拍就消散）
   const bulletFrom = kind === 1 || kind === 3 || kind === 8 ? 2 : 1;
   if (bt >= 1 && phase >= bulletFrom){
     G.bulletT = (G.bulletT || 0) + dt;
-    const bint = (phase === 1 ? 3.0 : 1.9) * (bt === 1 ? 1.3 : 1);
+    const bint = (phase === 1 ? 3.0 : 1.9) * (bt === 1 ? 1.7 : 1.4);
     if (G.bulletT > bint){
       G.bulletT = 0;
       const p = G.paddle;
       const eyeX = kind === 2 ? (cx + (G.bossSide === 0 ? -70 : 70)) : cx;
       const eyeY = cy + 18;
       const base = Math.atan2(p.y - eyeY, p.x - eyeX);
-      const n = 3 + phase * 2;
-      const spread = 0.55;
+      const n = 2 + phase;                       // 2 / 3 / 4 发（原 5 / 7 / 9 发）
+      const spread = 0.42;
       for (let k = 0; k < n; k++){
         const a = base + (k - (n - 1) / 2) * (spread / Math.max(1, n - 1)) * 2;
-        const sp = 150 + phase * 35;
-        G.bullets.push({ x: eyeX, y: eyeY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 6, life: 6 });
+        const sp = 112 + phase * 18;
+        G.bullets.push({
+          x: eyeX, y: eyeY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          r: 5.5, life: 6, dist: 0, maxDist: 250 + bt * 28
+        });
       }
       sfx(420, 0.12, 'square', 0.05, 0.7);
     }
@@ -1561,10 +1576,10 @@ function updateBoss(dt){
       const bcd = kind === 8
         ? (phase === 0 ? 4.0 : (phase === 1 ? 3.2 : 2.5))
         : (phase === 0 ? 4.4 : (phase === 1 ? 3.5 : 2.7));
-      G.beamCd = bcd * (bt === 0 ? 1.8 : (bt === 1 ? 1.35 : 1));
-      const cols = bt === 0 ? 1 : (1 + phase);
+      G.beamCd = bcd * (bt === 0 ? 2.1 : (bt === 1 ? 1.6 : 1.3));
+      const cols = bt === 0 ? 1 : (1 + Math.min(1, phase));
       for (let k = 0; k < cols; k++){
-        G.beams.push({ x: rand(60, W - 60), warn: 0.95, fire: 0 });
+        G.beams.push({ x: rand(60, W - 60), warn: 1.15, fire: 0 });
       }
       sfx(640, 0.12, 'sine', 0.05, 1.4);
     }
@@ -1583,15 +1598,15 @@ function updateBoss(dt){
   } else if (bt >= 1 && (kind === 4 || kind === 7)){
     // 蜂巢母舰 / 深渊海妖：持续孵化小怪（bt>=1 即 25 层后才开始孵化）
     G.hiveT = (G.hiveT || 0) + dt;
-    const hint = kind === 7
-      ? (phase === 0 ? 6.0 : (phase === 1 ? 5.0 : 4.0))
-      : (phase === 0 ? 4.6 : (phase === 1 ? 3.6 : 2.7));
+    const hint = (kind === 7
+      ? (phase === 0 ? 6.5 : (phase === 1 ? 5.4 : 4.4))
+      : (phase === 0 ? 5.8 : (phase === 1 ? 4.6 : 3.5)));
     if (G.hiveT > hint){
       G.hiveT = 0;
-      const n = kind === 7 ? (phase >= 2 ? 2 : 1) : (1 + (phase >= 1 ? 1 : 0));
+      const n = 1 + (phase >= 2 ? 1 : 0);
       for (let k = 0; k < n; k++){
         const m = makeBrick(rand(40, W - 100), -30, 60, 22, 1, 'minion');
-        m.vy = kind === 7 ? 60 : 70;
+        m.vy = kind === 7 ? 46 : 52;
         G.bricks.push(m);
       }
       sfx(520, 0.1, 'square', 0.04, 1.1);
@@ -1608,9 +1623,9 @@ function updateBoss(dt){
           bm.fire = 0.28;
           const p = G.paddle;
           if (Math.abs(p.x - bm.x) < p.w / 2 + 12){
-            G.paddle.stun = Math.max(G.paddle.stun, 0.7);
-            G.shake = Math.max(G.shake, 10);
-            burst(p.x, p.y, '#5ceeff', 14, 1.1);
+            G.paddle.stun = Math.max(G.paddle.stun, 0.45);
+            G.shake = Math.max(G.shake, 8);
+            burst(p.x, p.y, '#5ceeff', 12, 1.0);
             sfx(180, 0.2, 'sawtooth', 0.07, 0.5);
             vibrate(40);
           }
@@ -1637,9 +1652,17 @@ function updateBullets(dt){
   const p = G.paddle;
   for (let i = G.bullets.length - 1; i >= 0; i--){
     const bl = G.bullets[i];
+    const stepD = Math.hypot(bl.vx, bl.vy) * dt;
     bl.x += bl.vx * dt;
     bl.y += bl.vy * dt;
+    bl.dist = (bl.dist || 0) + stepD;
     bl.life -= dt;
+    // 弹幕有最大射程：飞一段距离后自行消散（不会追到球拍）
+    if (bl.maxDist && bl.dist >= bl.maxDist){
+      burst(bl.x, bl.y, '#ff9ff3', 5, 0.55);
+      G.bullets.splice(i, 1);
+      continue;
+    }
     if (bl.life <= 0 || bl.y > H + 30 || bl.x < -30 || bl.x > W + 30){
       G.bullets.splice(i, 1);
       continue;
@@ -1661,9 +1684,9 @@ function updateBullets(dt){
     if (bl.y + bl.r > p.y && bl.y - bl.r < p.y + p.h &&
         bl.x + bl.r > p.x - p.w / 2 && bl.x - bl.r < p.x + p.w / 2){
       G.bullets.splice(i, 1);
-      burst(bl.x, bl.y, '#ff9ff3', 10, 1);
-      G.paddle.stun = Math.max(G.paddle.stun, 0.5);
-      G.shake = Math.max(G.shake, 8);
+      burst(bl.x, bl.y, '#ff9ff3', 8, 0.9);
+      G.paddle.stun = Math.max(G.paddle.stun, 0.4);
+      G.shake = Math.max(G.shake, 6);
       sfx(180, 0.15, 'sawtooth', 0.06, 0.5);
       vibrate(30);
     }
@@ -2317,6 +2340,7 @@ function startRun(mode, startStage){
   G.pendingFromBlind = false;
   G.aiming = false;
   G.aimX = 0;
+  G.shardHits = 0;
   G.paddle.x = W / 2;
   G.paddle.tx = W / 2;
   G.paddle.stun = 0;
@@ -4654,6 +4678,27 @@ function drawHUD(){
 
   txt(ready ? '冲击' : Math.floor(G.ult * 100) + '%', cx, cy + 1, ready ? 16 : 14,
       ready ? '#d8fbff' : 'rgba(160,190,230,0.8)', 'center', 800);
+
+  // 陨石命中计数（累计 3 次才扣 1 点护盾/生命）
+  if (G.mode === 'play'){
+    const sn = G.shardHits || 0;
+    txt('陨石', W / 2 - 26, H - 16, 11, 'rgba(255,150,160,0.85)', 'right', 700);
+    for (let i = 0; i < 3; i++){
+      ctx.save();
+      ctx.translate(W / 2 - 14 + i * 18, H - 16);
+      ctx.rotate(Math.PI / 4);
+      if (i < sn){
+        ctx.fillStyle = '#ff5d6c';
+        ctx.shadowColor = '#ff5d6c'; ctx.shadowBlur = 8;
+        ctx.fillRect(-4.5, -4.5, 9, 9);
+      } else {
+        ctx.strokeStyle = 'rgba(255,150,160,0.5)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-4.5, -4.5, 9, 9);
+      }
+      ctx.restore();
+    }
+  }
 
   // 暂停遮罩：面板 + 继续 / 返回主页按钮
   if (G.pauseT > 0){
