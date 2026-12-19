@@ -1553,14 +1553,15 @@ function updateBoss(dt){
       const eyeX = kind === 2 ? (cx + (G.bossSide === 0 ? -70 : 70)) : cx;
       const eyeY = cy + 18;
       const base = Math.atan2(p.y - eyeY, p.x - eyeX);
-      const n = 2 + phase;                       // 2 / 3 / 4 发（原 5 / 7 / 9 发）
-      const spread = 0.42;
+      const n = 2 + phase;                       // 2 / 3 / 4 发
+      // 不再收窄/缩短弹幕：加大相邻子弹的夹角，让球拍高度处子弹间距足够大，可以卡进间隙躲避
+      const gapA = 0.52;
       for (let k = 0; k < n; k++){
-        const a = base + (k - (n - 1) / 2) * (spread / Math.max(1, n - 1)) * 2;
-        const sp = 112 + phase * 18;
+        const a = base + (k - (n - 1) / 2) * gapA;
+        const sp = 128 + phase * 20;
         G.bullets.push({
           x: eyeX, y: eyeY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-          r: 5.5, life: 6, dist: 0, maxDist: 250 + bt * 28
+          r: 5.5, life: 7
         });
       }
       sfx(420, 0.12, 'square', 0.05, 0.7);
@@ -1652,17 +1653,9 @@ function updateBullets(dt){
   const p = G.paddle;
   for (let i = G.bullets.length - 1; i >= 0; i--){
     const bl = G.bullets[i];
-    const stepD = Math.hypot(bl.vx, bl.vy) * dt;
     bl.x += bl.vx * dt;
     bl.y += bl.vy * dt;
-    bl.dist = (bl.dist || 0) + stepD;
     bl.life -= dt;
-    // 弹幕有最大射程：飞一段距离后自行消散（不会追到球拍）
-    if (bl.maxDist && bl.dist >= bl.maxDist){
-      burst(bl.x, bl.y, '#ff9ff3', 5, 0.55);
-      G.bullets.splice(i, 1);
-      continue;
-    }
     if (bl.life <= 0 || bl.y > H + 30 || bl.x < -30 || bl.x > W + 30){
       G.bullets.splice(i, 1);
       continue;
