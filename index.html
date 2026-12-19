@@ -869,11 +869,13 @@ function buildGrid(n, cfg){
   const bh = 26;
   const top = 150;
   const isStage = stageMode();
+  const isCampaign = G.runMode === 'campaign';
   const hardT = clamp((n - 1) / (ENDLESS_MAX - 1), 0, 1);
-  // 闯关按关数线性变难；无限前 3 层全 1 血，之后每 22 层 +1 血，最高 4
-  const baseHp = isStage
-    ? clamp(1 + Math.floor((n - 1) / 4), 1, 3)
-    : (n <= 3 ? 1 : clamp(1 + Math.floor((n - 4) / 22), 1, 4));
+  // 闯关数值调低（前 8 关几乎全 1 血，9 关起少量 2 血）；每日按原曲线；无限先易后难
+  const baseHp = isCampaign
+    ? (n <= 8 ? 1 : 2)
+    : (isStage ? clamp(1 + Math.floor((n - 1) / 4), 1, 3)
+               : (n <= 3 ? 1 : clamp(1 + Math.floor((n - 4) / 22), 1, 4)));
   G.layerPat = cfg.patName || '';
   const cells = [];
 
@@ -882,7 +884,11 @@ function buildGrid(n, cfg){
       const ch = rows[r][c];
       if (ch === '.') continue;
       let hp = baseHp;
-      if (isStage){
+      if (isCampaign){
+        if (r === 0 && n >= 5) hp += 1;
+        if (n >= 5 && Math.random() < 0.06) hp += 1;
+        hp = clamp(hp, 1, 3);
+      } else if (isStage){
         if (r === 0) hp += 1;
         if (ch === '+') hp += 1;
         if (Math.random() < 0.10) hp += 1;
@@ -927,7 +933,9 @@ function buildGrid(n, cfg){
 function buildBoss(n, forcedKind){
   const bw = 340, bh = 120;
   const isDailyBoss = G.runMode === 'daily';
-  const bhp = isDailyBoss ? 120 : (stageMode() ? 48 + n * 5 : Math.round(24 + n * 4.2));
+  const bhp = isDailyBoss ? 120
+    : (G.runMode === 'campaign' ? Math.round(30 + n * 2.5)
+       : (stageMode() ? 48 + n * 5 : Math.round(24 + n * 4.2)));
   const boss = makeBrick((W - bw) / 2, 170, bw, bh, bhp, 'boss');
   boss.kind = (forcedKind !== undefined) ? forcedKind : bossKindFor(n);
   G.bossKind = boss.kind;
@@ -1146,22 +1154,26 @@ function killBrick(i){
     }
   }
 
-  // 星核砖：高分 + 充能 + 震伤全场砖块
+  // 星核砖：只在小范围内爆裂，震碎周围一圈砖块（不再全屏清场）
   if (br.type === 'core'){
-    G.score += Math.round(120 * scoreMult);
-    G.ult = Math.min(1, G.ult + 0.20);
-    ring(cx, cy, '#ffd166', 10, 300, 0.5);
-    ring(cx, cy, '#fff3c4', 4, 140, 0.35);
-    G.shake = Math.max(G.shake, 12);
-    G.flash = Math.max(G.flash, 0.4);
+    const coreR = 96;
+    G.score += Math.round(60 * scoreMult);
+    G.ult = Math.min(1, G.ult + 0.12);
+    ring(cx, cy, '#ffd166', 8, coreR, 0.42);
+    ring(cx, cy, '#fff3c4', 4, coreR * 0.55, 0.3);
+    G.shake = Math.max(G.shake, 10);
+    G.flash = Math.max(G.flash, 0.32);
     sfx(1320, 0.22, 'triangle', 0.08, 1.6);
     vibrate(50);
-    for (const other of G.bricks) damageBrick(other, 1);
+    for (const other of G.bricks){
+      const ox = other.x + other.w / 2, oy = other.y + other.h / 2;
+      if (Math.hypot(ox - cx, oy - cy) < coreR) damageBrick(other, 2.5);
+    }
     G.parts.push({
-      isText: true, text: '★ 星核破碎 ★', x: cx, y: cy - 26,
+      isText: true, text: '★ 星核爆裂 ★', x: cx, y: cy - 26,
       vy: -55, life: 1.0, max: 1.0, color: '#ffd166', size: 18
     });
-    G.taunt = { text: '星核碎了！全场砖块被震伤', t: 1.8, max: 1.8, color: '#ffd166' };
+    G.taunt = { text: '星核爆裂！周围一圈砖块被震碎', t: 1.8, max: 1.8, color: '#ffd166' };
   }
 
   // 分裂出临时球
@@ -1216,8 +1228,9 @@ function killBrick(i){
     }
   }
 
-  // 道具胶囊掉落（星核必掉；场景能力「深海宝藏」/「引力磁场」可提升概率）
-  const capChance = 0.10 * ((G.sceneFx && G.sceneFx.capMul) || 1) * (1 + 0.6 * (G.up.magnet || 0));
+  // 道具胶囊掉落（星核必掉；闯关模式掉率更高，因为每关没有继承强化、靠掉落拿 buff）
+  let capChance = G.runMode === 'campaign' ? 0.24 : 0.10;
+  capChance *= ((G.sceneFx && G.sceneFx.capMul) || 1) * (1 + 0.6 * (G.up.magnet || 0));
   if (br.type !== 'boss' && (br.type === 'core' || Math.random() < capChance)){
     spawnCapsule(cx, cy);
   }
@@ -1709,24 +1722,104 @@ function updateCapsules(dt){
 
 function drawCapsules(){
   for (const c of G.capsules){
+    const col = c.col;
     ctx.save();
     ctx.translate(c.x, c.y);
-    ctx.shadowColor = c.col;
-    ctx.shadowBlur = 14;
-    const g = ctx.createLinearGradient(0, -14, 0, 14);
-    g.addColorStop(0, hexA(c.col, 0.9));
-    g.addColorStop(1, hexA(c.col, 0.35));
+    // 下落光柱拖尾
+    const tg = ctx.createLinearGradient(0, -40, 0, 4);
+    tg.addColorStop(0, hexA(col, 0));
+    tg.addColorStop(1, hexA(col, 0.50));
+    ctx.fillStyle = tg;
+    ctx.fillRect(-5, -40, 10, 42);
+    // 旋转虚线外环
+    ctx.save();
+    ctx.rotate(G.t * 2.4);
+    ctx.strokeStyle = hexA(col, 0.9);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.arc(0, 0, 21 + Math.sin(G.t * 8) * 1.5, 0, TAU); ctx.stroke();
+    ctx.restore();
+    // 外圈光晕
+    const og = ctx.createRadialGradient(0, 0, 6, 0, 0, 26);
+    og.addColorStop(0, hexA(col, 0.45));
+    og.addColorStop(1, hexA(col, 0));
+    ctx.fillStyle = og;
+    ctx.beginPath(); ctx.arc(0, 0, 26, 0, TAU); ctx.fill();
+    // 主体能量球
+    ctx.save();
+    ctx.shadowColor = col; ctx.shadowBlur = 16;
+    const g = ctx.createRadialGradient(-5, -6, 1, 0, 0, 16);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.35, hexA(col, 0.96));
+    g.addColorStop(1, hexA(col, 0.42));
     ctx.fillStyle = g;
-    roundRect(-18, -14, 36, 28, 14);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = hexA(c.col, 1);
-    ctx.lineWidth = 1.8;
-    roundRect(-18, -14, 36, 28, 14);
-    ctx.stroke();
-    txt(c.ch, 0, 1, 16, '#06101e', 'center', 900);
+    ctx.beginPath(); ctx.arc(0, 0, 15, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, 15, 0, TAU); ctx.stroke();
+    // 高光弧
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 11, -2.4, -1.2); ctx.stroke();
+    // 发光图标
+    ctx.save();
+    ctx.shadowColor = 'rgba(255,255,255,0.8)'; ctx.shadowBlur = 6;
+    drawCapsuleIcon(c.type);
+    ctx.restore();
     ctx.restore();
   }
+}
+
+function drawCapsuleIcon(type){
+  ctx.save();
+  ctx.fillStyle = '#061420';
+  ctx.strokeStyle = '#061420';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  if (type === 'wide'){
+    // ↔ 扩宽
+    ctx.beginPath();
+    ctx.moveTo(-8, 0); ctx.lineTo(8, 0);
+    ctx.moveTo(-8, 0); ctx.lineTo(-3, -4); ctx.moveTo(-8, 0); ctx.lineTo(-3, 4);
+    ctx.moveTo(8, 0); ctx.lineTo(3, -4); ctx.moveTo(8, 0); ctx.lineTo(3, 4);
+    ctx.stroke();
+  } else if (type === 'multi'){
+    // 三颗小球
+    for (const pt of [[-5, 3], [5, 3], [0, -5]]){
+      ctx.beginPath(); ctx.arc(pt[0], pt[1], 3.1, 0, TAU); ctx.fill();
+    }
+  } else if (type === 'laser'){
+    // 闪电
+    ctx.beginPath();
+    ctx.moveTo(1.5, -8.5); ctx.lineTo(-4, 1); ctx.lineTo(0.5, 1);
+    ctx.lineTo(-1.5, 8.5); ctx.lineTo(5, -1); ctx.lineTo(0.5, -1);
+    ctx.closePath(); ctx.fill();
+  } else if (type === 'slow'){
+    // 沙漏
+    ctx.beginPath();
+    ctx.moveTo(-5.5, -6.5); ctx.lineTo(5.5, -6.5); ctx.lineTo(-5.5, 6.5); ctx.lineTo(5.5, 6.5);
+    ctx.closePath(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-5.5, -6.5); ctx.lineTo(5.5, 6.5);
+    ctx.moveTo(5.5, -6.5); ctx.lineTo(-5.5, 6.5);
+    ctx.stroke();
+  } else if (type === 'shield'){
+    // 盾牌
+    ctx.beginPath();
+    ctx.moveTo(0, -8.5); ctx.lineTo(7, -4.5); ctx.lineTo(6, 4); ctx.lineTo(0, 8.5);
+    ctx.lineTo(-6, 4); ctx.lineTo(-7, -4.5);
+    ctx.closePath(); ctx.fill();
+  } else {
+    // 星芒（充能）
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++){
+      const a = k * Math.PI / 4 - Math.PI / 2;
+      const r = k % 2 === 0 ? 8.5 : 3.4;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawPortals(){
@@ -1857,8 +1950,14 @@ function layerCleared(){
     }
   }
 
-  // 闯关 12 关 / 每日 5 关通关；无限 100 层毕业
-  if (stageMode() && G.layer >= stageCount()){
+  // 闯关模式：每关独立 —— 不进入选卡；清完直接进入下一关（强化每关重置，靠砖块掉落临时 buff）
+  if (G.runMode === 'campaign'){
+    if (G.layer >= stageCount()){ campaignWin(); return; }
+    nextCampaignStage();
+    return;
+  }
+  // 每日 5 关通关；无限 100 层毕业
+  if (G.runMode === 'daily' && G.layer >= stageCount()){
     campaignWin();
     return;
   }
@@ -1927,6 +2026,25 @@ function advanceStage(){
   if (stageMode()) takeSnapshot();
   buildLayer(G.layer);
   G.mode = 'play';
+}
+
+// 闯关模式：进入下一关时完全重置（强化 / 生命 / 临时道具都不继承）
+function nextCampaignStage(){
+  G.layer++;
+  G.up = {};
+  G.lives = 3;
+  G.rageBonus = 0;
+  G.ult = 0;
+  G.combo = 0;
+  G.comboT = 0;
+  G.buff = { wide: 0, laser: 0, slow: 0 };
+  G.capsules = [];
+  G.bullets = [];
+  G.portals = [];
+  G.beams = [];
+  buildLayer(G.layer);
+  G.mode = 'play';
+  showBanner('第 ' + (G.layer - 1) + ' 关 通过！', '第 ' + G.layer + ' 关 · 每关独立 · 击碎砖块掉落临时强化', '#ffd166', 2.0);
 }
 
 function finishCard(){
@@ -2091,6 +2209,7 @@ function goMenu(){
 }
 
 function retryCampaign(){
+  if (G.runMode === 'campaign'){ startRun('campaign', G.layer); return; }
   const s = G.campSnap;
   if (!s){ startRun(G.runMode || 'campaign'); return; }
   G.layer = s.layer;
@@ -4160,19 +4279,68 @@ function drawParts(){
   }
 }
 
+function pauseResumeBtn(){ return { x: W / 2 - 130, y: H * 0.46, w: 260, h: 62 }; }
+function pauseHomeBtn(){ return { x: W / 2 - 130, y: H * 0.46 + 80, w: 260, h: 62 }; }
+function drawGlowButton(r, label, col){
+  ctx.save();
+  ctx.shadowColor = col; ctx.shadowBlur = 18;
+  const g = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
+  g.addColorStop(0, hexA(col, 0.26));
+  g.addColorStop(0.5, 'rgba(10,16,34,0.88)');
+  g.addColorStop(1, hexA(col, 0.26));
+  ctx.fillStyle = g;
+  roundRect(r.x, r.y, r.w, r.h, 16); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = hexA(col, 0.92); ctx.lineWidth = 2;
+  roundRect(r.x, r.y, r.w, r.h, 16); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(r.x + 12, r.y + 6); ctx.lineTo(r.x + 6, r.y + 6); ctx.lineTo(r.x + 6, r.y + 12);
+  ctx.moveTo(r.x + r.w - 12, r.y + 6); ctx.lineTo(r.x + r.w - 6, r.y + 6); ctx.lineTo(r.x + r.w - 6, r.y + 12);
+  ctx.moveTo(r.x + 12, r.y + r.h - 6); ctx.lineTo(r.x + 6, r.y + r.h - 6); ctx.lineTo(r.x + 6, r.y + r.h - 12);
+  ctx.moveTo(r.x + r.w - 12, r.y + r.h - 6); ctx.lineTo(r.x + r.w - 6, r.y + r.h - 6); ctx.lineTo(r.x + r.w - 6, r.y + r.h - 12);
+  ctx.stroke();
+  txt(label, r.x + r.w / 2, r.y + r.h / 2 + 1, 21, '#f2fbff', 'center', 800);
+}
+
 function drawHUD(){
-  // 顶栏（加宽到 HUD_H，按钮更好点）
-  ctx.fillStyle = 'rgba(4,6,14,0.62)';
+  // 顶栏：玻璃渐变 + 霓虹上下边线 + 斜切装饰
+  const hg = ctx.createLinearGradient(0, 0, 0, HUD_H);
+  hg.addColorStop(0, 'rgba(18,28,58,0.92)');
+  hg.addColorStop(0.6, 'rgba(8,12,28,0.82)');
+  hg.addColorStop(1, 'rgba(4,6,16,0.55)');
+  ctx.fillStyle = hg;
   ctx.fillRect(0, 0, W, HUD_H);
-  ctx.strokeStyle = 'rgba(90,150,255,0.20)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(0, HUD_H); ctx.lineTo(W, HUD_H); ctx.stroke();
+  const tl = ctx.createLinearGradient(0, 0, W, 0);
+  tl.addColorStop(0, 'rgba(92,238,255,0)');
+  tl.addColorStop(0.25, 'rgba(92,238,255,0.9)');
+  tl.addColorStop(0.75, 'rgba(197,139,255,0.9)');
+  tl.addColorStop(1, 'rgba(197,139,255,0)');
+  ctx.fillStyle = tl;
+  ctx.fillRect(0, 0, W, 2);
+  ctx.save();
+  ctx.shadowColor = '#5ceeff'; ctx.shadowBlur = 10;
+  const bl = ctx.createLinearGradient(0, 0, W, 0);
+  bl.addColorStop(0, 'rgba(92,238,255,0.75)');
+  bl.addColorStop(0.5, 'rgba(167,139,250,0.85)');
+  bl.addColorStop(1, 'rgba(255,94,196,0.75)');
+  ctx.fillStyle = bl;
+  ctx.fillRect(0, HUD_H - 2, W, 2);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(120,180,255,0.22)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, HUD_H - 12); ctx.lineTo(18, HUD_H - 2);
+  ctx.moveTo(W, HUD_H - 12); ctx.lineTo(W - 18, HUD_H - 2);
+  ctx.stroke();
 
   const tagMain = stageMode()
     ? '第 ' + G.layer + '/' + stageCount() + ' 关'
     : '第 ' + G.layer + '/' + ENDLESS_MAX + ' 层';
-  txt(tagMain, 84, 50, stageMode() ? 20 : 20, '#8fd8ff', 'left', 800);
+  txt(tagMain, 84, 50, 20, '#8fd8ff', 'left', 800);
+  ctx.save();
+  ctx.shadowColor = 'rgba(140,220,255,0.85)'; ctx.shadowBlur = 12;
   txt(String(G.score), W / 2, 50, 26, '#ffffff', 'center', 800);
+  ctx.restore();
 
   // 第二行：诅咒 / 每日 / 天气
   const cc = stat().curseCount;
@@ -4191,12 +4359,15 @@ function drawHUD(){
         fx.good ? 'rgba(138,255,193,0.92)' : 'rgba(255,138,154,0.92)', 'center', 700);
   }
 
-  // 生命
+  // 生命（菱形宝石）
   for (let i = 0; i < G.lives; i++){
+    ctx.save();
+    ctx.translate(W - 84 - i * 24, 50);
+    ctx.rotate(Math.PI / 4);
     ctx.fillStyle = '#5cffe4';
-    ctx.beginPath();
-    ctx.arc(W - 84 - i * 24, 50, 7, 0, TAU);
-    ctx.fill();
+    ctx.shadowColor = '#5cffe4'; ctx.shadowBlur = 8;
+    ctx.fillRect(-5, -5, 10, 10);
+    ctx.restore();
   }
 
   // 构建进度条（顶栏下）
@@ -4210,18 +4381,30 @@ function drawHUD(){
     ctx.fillRect(0, HUD_H, W * pct, 4);
   }
 
-  // 暂停按钮（r=23 大按钮）
+  // 暂停按钮（r=23 大按钮，玻璃渐变 + 发光）
+  ctx.save();
+  ctx.shadowColor = 'rgba(92,238,255,0.55)'; ctx.shadowBlur = 10;
   ctx.beginPath(); ctx.arc(PAUSE_BTN.x, PAUSE_BTN.y, PAUSE_BTN.r, 0, TAU);
-  ctx.fillStyle = 'rgba(20,40,80,0.65)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(120,180,255,0.7)'; ctx.lineWidth = 2; ctx.stroke();
+  const pg = ctx.createLinearGradient(PAUSE_BTN.x, PAUSE_BTN.y - PAUSE_BTN.r, PAUSE_BTN.x, PAUSE_BTN.y + PAUSE_BTN.r);
+  pg.addColorStop(0, 'rgba(70,130,230,0.80)');
+  pg.addColorStop(1, 'rgba(14,24,56,0.86)');
+  ctx.fillStyle = pg; ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(130,215,255,0.92)'; ctx.lineWidth = 2; ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(PAUSE_BTN.x - 7, PAUSE_BTN.y - 9, 5, 18);
   ctx.fillRect(PAUSE_BTN.x + 2, PAUSE_BTN.y - 9, 5, 18);
 
-  // 静音按钮（r=23 大按钮）
+  // 静音按钮（r=23 大按钮，玻璃渐变 + 发光）
+  ctx.save();
+  ctx.shadowColor = MUTED ? 'rgba(255,140,140,0.55)' : 'rgba(92,238,255,0.45)'; ctx.shadowBlur = 10;
   ctx.beginPath(); ctx.arc(MUTE_BTN.x, MUTE_BTN.y, MUTE_BTN.r, 0, TAU);
-  ctx.fillStyle = 'rgba(20,40,80,0.65)'; ctx.fill();
-  ctx.strokeStyle = MUTED ? 'rgba(255,140,140,0.75)' : 'rgba(120,180,255,0.7)';
+  const mg = ctx.createLinearGradient(MUTE_BTN.x, MUTE_BTN.y - MUTE_BTN.r, MUTE_BTN.x, MUTE_BTN.y + MUTE_BTN.r);
+  mg.addColorStop(0, 'rgba(70,130,230,0.80)');
+  mg.addColorStop(1, 'rgba(14,24,56,0.86)');
+  ctx.fillStyle = mg; ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = MUTED ? 'rgba(255,140,140,0.85)' : 'rgba(130,215,255,0.92)';
   ctx.lineWidth = 2; ctx.stroke();
   // 喇叭
   ctx.fillStyle = '#ffffff';
@@ -4314,12 +4497,31 @@ function drawHUD(){
   txt(ready ? '冲击' : Math.floor(G.ult * 100) + '%', cx, cy + 1, ready ? 16 : 14,
       ready ? '#d8fbff' : 'rgba(160,190,230,0.8)', 'center', 800);
 
-  // 暂停遮罩
+  // 暂停遮罩：面板 + 继续 / 返回主页按钮
   if (G.pauseT > 0){
-    ctx.fillStyle = 'rgba(3,4,12,0.55)';
+    ctx.fillStyle = 'rgba(2,4,10,0.72)';
     ctx.fillRect(0, 0, W, H);
-    txt('已 暂 停', W / 2, H / 2 - 10, 56, '#ffffff', 'center', 900);
-    txt('按 ESC 或点任意位置继续', W / 2, H / 2 + 48, 18, 'rgba(180,200,230,0.8)', 'center', 600);
+    const pr = { x: W / 2 - 150, y: H * 0.24, w: 300, h: 146 };
+    ctx.save();
+    ctx.shadowColor = 'rgba(92,238,255,0.35)'; ctx.shadowBlur = 30;
+    const pg2 = ctx.createLinearGradient(0, pr.y, 0, pr.y + pr.h);
+    pg2.addColorStop(0, 'rgba(18,28,58,0.95)');
+    pg2.addColorStop(1, 'rgba(6,10,24,0.95)');
+    ctx.fillStyle = pg2;
+    roundRect(pr.x, pr.y, pr.w, pr.h, 20); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(120,200,255,0.55)'; ctx.lineWidth = 1.6;
+    roundRect(pr.x, pr.y, pr.w, pr.h, 20); ctx.stroke();
+
+    ctx.save();
+    ctx.shadowColor = '#5ceeff'; ctx.shadowBlur = 20;
+    txt('已 暂 停', W / 2, pr.y + 50, 42, '#eafcff', 'center', 900);
+    ctx.restore();
+    txt('P A U S E D', W / 2, pr.y + 88, 12, 'rgba(140,200,255,0.65)', 'center', 700);
+    txt('ESC / P 继续', W / 2, pr.y + 120, 13, 'rgba(170,195,230,0.75)', 'center', 600);
+
+    drawGlowButton(pauseResumeBtn(), '继 续 游 戏', '#5ceeff');
+    drawGlowButton(pauseHomeBtn(), '返 回 主 页', '#ff8a9a');
   }
 }
 
@@ -4429,18 +4631,30 @@ function drawMenu(){
   const bs = menuButtons();
 
   const prim = [
-    { r: bs.campaign, title: '闯 关 模 式', sub: '12 关 · 可自选关 · 首领战', c1: '#ffb347', c2: '#ff5e8a', tc: '#fff1d6', sc: 'rgba(255,230,190,0.82)' },
+    { r: bs.campaign, title: '闯 关 模 式', sub: '12 关 · 每关独立 · 砖块掉强化', c1: '#ffb347', c2: '#ff5e8a', tc: '#fff1d6', sc: 'rgba(255,230,190,0.82)' },
     { r: bs.endless,  title: '无 限 模 式', sub: '100 层 · 先易后难 · 每局不同', c1: '#38e6ff', c2: '#a78bfa', tc: '#e6fbff', sc: 'rgba(200,225,255,0.82)' }
   ];
   for (const it of prim){
     const b = it.r;
     const g = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
-    g.addColorStop(0, hexA(it.c1, 0.20));
-    g.addColorStop(1, hexA(it.c2, 0.22));
+    g.addColorStop(0, hexA(it.c1, 0.24));
+    g.addColorStop(0.55, 'rgba(10,16,34,0.78)');
+    g.addColorStop(1, hexA(it.c2, 0.26));
+    ctx.save();
+    ctx.shadowColor = hexA(it.c1, 0.6); ctx.shadowBlur = 18;
     ctx.fillStyle = g;
     roundRect(b.x, b.y, b.w, b.h, 18); ctx.fill();
-    ctx.strokeStyle = hexA(it.c1, 0.85); ctx.lineWidth = 2;
+    ctx.restore();
+    ctx.strokeStyle = hexA(it.c1, 0.9); ctx.lineWidth = 2;
     roundRect(b.x, b.y, b.w, b.h, 18); ctx.stroke();
+    // 四角高光
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(b.x + 14, b.y + 7); ctx.lineTo(b.x + 7, b.y + 7); ctx.lineTo(b.x + 7, b.y + 14);
+    ctx.moveTo(b.x + b.w - 14, b.y + 7); ctx.lineTo(b.x + b.w - 7, b.y + 7); ctx.lineTo(b.x + b.w - 7, b.y + 14);
+    ctx.moveTo(b.x + 14, b.y + b.h - 7); ctx.lineTo(b.x + 7, b.y + b.h - 7); ctx.lineTo(b.x + 7, b.y + b.h - 14);
+    ctx.moveTo(b.x + b.w - 14, b.y + b.h - 7); ctx.lineTo(b.x + b.w - 7, b.y + b.h - 7); ctx.lineTo(b.x + b.w - 7, b.y + b.h - 14);
+    ctx.stroke();
     txt(it.title, b.x + b.w / 2, b.y + b.h / 2 - 10, 27, it.tc, 'center', 800);
     txt(it.sub, b.x + b.w / 2, b.y + b.h / 2 + 18, 11, it.sc, 'center', 600);
   }
@@ -4522,7 +4736,7 @@ function drawSelect(){
 
   txt(isDaily ? '每 日 挑 战' : '闯 关 模 式', W / 2, 74, 42, isDaily ? '#ffd166' : '#ffb347', 'center', 900);
   txt(isDaily ? '共 5 关 · 每天随机主题与关卡 · 第 5 关随机首领 · 可自选关卡'
-              : '自选关卡 · 12 关任意挑战 · 第 5/10/12 关首领战',
+              : '自选关卡 · 每关独立 · 碎砖掉临时强化 · 第 5/10/12 关首领战',
       W / 2, 120, 14, 'rgba(180,205,235,0.85)', 'center', 600);
 
   let info = '';
@@ -5272,8 +5486,17 @@ function hitCard(x, y){
 function onDown(x, y){
   initAudio();
 
-  // 暂停恢复优先级最高（任何模式）
-  if (G.pauseT > 0){ G.pauseT = 0; return; }
+  // 暂停界面：只响应「继续游戏」/「返回主页」按钮
+  if (G.pauseT > 0){
+    if (inRect(x, y, pauseResumeBtn())){
+      G.pauseT = 0;
+      sfx(620, 0.08, 'triangle', 0.05, 1.3);
+    } else if (inRect(x, y, pauseHomeBtn())){
+      sfx(420, 0.08, 'triangle', 0.05, 0.7);
+      goMenu();
+    }
+    return;
+  }
 
   // 静音按钮（任何模式）
   if (Math.hypot(x - MUTE_BTN.x, y - MUTE_BTN.y) < MUTE_BTN.r + 10){
