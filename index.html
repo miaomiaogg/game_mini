@@ -210,10 +210,30 @@ function bossKindFor(n){
 /* ================= 随机主题地图 & 装扮（球 / 球拍 / 拖尾 / 击中特效） ================= */
 const THEME_KEYS = ['space', 'ink', 'cyber', 'abyss'];
 const THEMES = {
-  space: { name:'星海',      bricks:['#22d3ee', '#a855f7', '#f43f8e', '#f59e0b'] },
-  ink:   { name:'国风·墨色', bricks:['#d94f4f', '#c9963a', '#4f9d8a', '#8a7bd0'] },
-  cyber: { name:'霓虹都市',  bricks:['#00f0ff', '#ff2e97', '#ffe600', '#8a5cff'] },
-  abyss: { name:'深海',      bricks:['#2dd4bf', '#3b82f6', '#a78bfa', '#f472b6'] }
+  space: { name:'星海', bricks:['#22d3ee', '#a855f7', '#f43f8e', '#f59e0b'], fx:[
+    { id:'s1', name:'星陨馈赠',   good:true,  desc:'砖块得分 +30%',     scoreMul:1.3 },
+    { id:'s2', name:'超新星潮汐', good:true,  desc:'超新星充能 +50%',   ultMul:1.5 },
+    { id:'s3', name:'虚空抽取',   good:false, desc:'超新星充能 -35%',   ultMul:0.65 },
+    { id:'s4', name:'湍流星流',   good:false, desc:'球速 +12%',         speedMul:1.12 }
+  ]},
+  ink: { name:'国风·墨色', bricks:['#d94f4f', '#c9963a', '#4f9d8a', '#8a7bd0'], fx:[
+    { id:'i1', name:'行云流水', good:true,  desc:'球拍加宽 +24',        padW:24 },
+    { id:'i2', name:'妙笔生花', good:true,  desc:'暴击率 +18%',         critAdd:0.18 },
+    { id:'i3', name:'浓墨滞重', good:false, desc:'球拍变窄 -18',        padW:-18 },
+    { id:'i4', name:'墨染纸贵', good:false, desc:'砖块得分 -25%',       scoreMul:0.75 }
+  ]},
+  cyber: { name:'霓虹都市', bricks:['#00f0ff', '#ff2e97', '#ffe600', '#8a5cff'], fx:[
+    { id:'c1', name:'超频运算', good:true,  desc:'超新星充能 +45%',   ultMul:1.45 },
+    { id:'c2', name:'霓虹护盾', good:true,  desc:'开局自带 1 层护盾',  shieldStart:1 },
+    { id:'c3', name:'电压不稳', good:false, desc:'球拍变窄 -16',      padW:-16 },
+    { id:'c4', name:'电磁干扰', good:false, desc:'球速 +14%',         speedMul:1.14 }
+  ]},
+  abyss: { name:'深海', bricks:['#2dd4bf', '#3b82f6', '#a78bfa', '#f472b6'], fx:[
+    { id:'a1', name:'深海宝藏', good:true,  desc:'胶囊掉落概率翻倍',   capMul:2 },
+    { id:'a2', name:'潮汐护佑', good:true,  desc:'开局多 1 颗球',     extraBall:1 },
+    { id:'a3', name:'暗流涌动', good:false, desc:'球速 +13%',         speedMul:1.13 },
+    { id:'a4', name:'深海高压', good:false, desc:'球半径 -2',         radiusAdd:-2 }
+  ]}
 };
 const STAGE_THEMES = ['space', 'ink', 'cyber', 'abyss', 'space', 'ink', 'cyber', 'abyss', 'space', 'ink', 'cyber', 'abyss'];
 
@@ -354,6 +374,8 @@ const G = {
   dailyBest: 0,
   theme: 'space',
   lastTheme: '',
+  sceneFx: null,
+  lastFx: '',
   equip: { ball: 0, paddle: 0 },
   skinMsg: '',
   skinMsgT: 0,
@@ -389,20 +411,23 @@ const MUTE_BTN = { x: W - 48, y: 50, r: 23 };
 function stat(){
   const u = G.up;
   const bf = G.buff || { wide: 0, laser: 0, slow: 0 };
+  const fx = G.sceneFx || null;               // 当前场景能力（增益 / 负面）
   const wMul = G.weather === 'lowg' ? 0.85 : 1;
+  const fxSpeed = (fx && fx.speedMul) || 1;
+  const fxUlt = (fx && fx.ultMul) || 1;
   return {
-    speedMul: Math.pow(0.88, u.slow || 0) * Math.pow(1.18, u.c_speed || 0) * wMul,
-    radius: Math.max(6, 9 + (u.big || 0) * 4 - (u.c_small || 0) * 2),
+    speedMul: Math.pow(0.88, u.slow || 0) * Math.pow(1.18, u.c_speed || 0) * wMul * fxSpeed,
+    radius: Math.max(6, 9 + (u.big || 0) * 4 - (u.c_small || 0) * 2 + ((fx && fx.radiusAdd) || 0)),
     dmg: 1 + (u.big || 0) + Math.floor((u.pierce || 0) / 2) + (G.rageBonus || 0),
     pierce: (u.pierce || 0) > 0,
-    crit: 0.20 * (u.crit || 0),
-    ultMul: 1 + 0.40 * (u.ultq || 0),
+    crit: 0.20 * (u.crit || 0) + ((fx && fx.critAdd) || 0),
+    ultMul: (1 + 0.40 * (u.ultq || 0)) * fxUlt,
     laser: (u.laser || 0) + (bf.laser > 0 ? 2 : 0),
     boom: u.boom || 0,
     split: 0.25 * (u.split || 0),
     shieldMax: u.shield || 0,
     bounce: 1.03 + (u.bounce || 0) * 0.12,     // 反弹角锐化
-    wideBonus: (u.wide || 0) * 14 - (u.c_narrow || 0) * 16 + (bf.wide > 0 ? 32 : 0), // 球拍加宽（含临时道具）
+    wideBonus: (u.wide || 0) * 14 - (u.c_narrow || 0) * 16 + (bf.wide > 0 ? 32 : 0) + ((fx && fx.padW) || 0), // 球拍加宽（含临时道具 / 场景）
     rageBonus: (G.rageBonus || 0),            // 狂怒球伤害
     rageSpeed: (G.rageBonus || 0) * 0.20,     // 狂怒球球速
     chain: u.chain || 0,                      // 连锁闪电
@@ -458,20 +483,38 @@ function pickTheme(){
   return t;
 }
 
+// 每个场景随机附带的正面 / 负面能力（首领层与极早期层不触发）
+function pickSceneFx(theme, n){
+  if (G.runMode === 'endless' && n <= 2) return null;
+  if (stageMode() && n <= 1) return null;
+  if (G.runMode === 'custom' && n <= 1) return null;
+  if (stageMode() && CAMPAIGN[n - 1] && CAMPAIGN[n - 1].boss) return null;
+  if (!stageMode() && n % 5 === 0) return null;      // 无限模式首领层不附加，保证首领战公平
+  const pool = (THEMES[theme] && THEMES[theme].fx) || [];
+  if (!pool.length) return null;
+  let pick = pool[Math.floor(Math.random() * pool.length)];
+  if (G.lastFx && pick.id === G.lastFx && pool.length > 1){
+    pick = pool[(pool.indexOf(pick) + 1) % pool.length];
+  }
+  G.lastFx = pick.id;
+  return pick;
+}
+
 function currentConfig(n){
   // 闯关模式 + 每日挑战：12 关固定关卡表（可自选起始关）
   if (stageMode() && n <= CAMPAIGN.length){
     const theme = STAGE_THEMES[(n - 1) % STAGE_THEMES.length];
     const c = CAMPAIGN[n - 1];
-    if (c.boss) return { boss:true, weather:c.weather || 'none', portal:false, motion:'', theme:theme };
+    if (c.boss) return { boss:true, weather:c.weather || 'none', portal:false, motion:'', theme:theme, fx:null };
     const p = PATTERNS.find(x => x.name === c.pat) || PATTERNS[0];
     return {
       boss:false, rows:p.rows, patName:p.name,
-      weather:c.weather || 'none', portal:!!c.portal, motion:c.motion || '', theme:theme
+      weather:c.weather || 'none', portal:!!c.portal, motion:c.motion || '', theme:theme,
+      fx: pickSceneFx(theme, n)
     };
   }
   if (G.runMode === 'custom' && n === 1 && G.customRows){
-    return { boss:false, rows:G.customRows, patName:'自绘', weather:'none', portal:false, motion:'', theme:pickTheme() };
+    return { boss:false, rows:G.customRows, patName:'自绘', weather:'none', portal:false, motion:'', theme:pickTheme(), fx:null };
   }
 
   // 无限模式（1~100 层）/ 自绘后续层：先易后难，每局随机变化
@@ -503,7 +546,9 @@ function currentConfig(n){
   const mo = ['sway', 'bob'];
   const motion = (!boss && n >= 6 && Math.random() < 0.2 + t * 0.3)
     ? mo[Math.floor(Math.random() * mo.length)] : '';
-  return { boss:boss, rows:rows, patName:patName, weather:weather, portal:portal, motion:motion, theme:pickTheme() };
+  const theme = pickTheme();
+  const fx = boss ? null : pickSceneFx(theme, n);
+  return { boss:boss, rows:rows, patName:patName, weather:weather, portal:portal, motion:motion, theme:theme, fx:fx };
 }
 
 function placePortals(has){
@@ -542,6 +587,7 @@ function buildLayer(n){
   const cfg = currentConfig(n);
   G.theme = cfg.theme || 'space';
   G.lastTheme = G.theme;
+  G.sceneFx = cfg.fx || null;
   G.weather = cfg.weather || 'none';
   G.weatherT = 1.2;
   G.motion = cfg.motion || '';
@@ -553,6 +599,7 @@ function buildLayer(n){
   }
 
   shield = stat().shieldMax;
+  if (G.sceneFx && G.sceneFx.shieldStart) shield += G.sceneFx.shieldStart;
   G.paddle.w = Math.max(64, basePaddleW() + stat().wideBonus);
   G.paddle.stun = 0;
 
@@ -567,6 +614,11 @@ function buildLayer(n){
 
   G.balls.length = 0;
   addBall(G.paddle.x, G.paddle.y - 40, true);
+  if (G.sceneFx && G.sceneFx.extraBall){
+    for (let k = 0; k < G.sceneFx.extraBall; k++){
+      addBall(G.paddle.x, G.paddle.y - 40, true);
+    }
+  }
 
   const zoneNames = ['微光星带', '陨石浅滩', '镜面回廊', '引力漩涡', '静默深空'];
   const tag = stageMode()
@@ -578,6 +630,7 @@ function buildLayer(n){
   if (G.portals.length) extra += ' · 传送门';
   if (G.motion === 'sway') extra += ' · 摇摆阵列';
   if (G.motion === 'bob') extra += ' · 浮动阵列';
+  if (G.sceneFx) extra += ' · 场景：' + G.sceneFx.name;
 
   const bossNm = cfg.boss ? (BOSSES[G.bossKind] || BOSSES[0]).name : '';
   if (cfg.boss) showBanner(tag, '⚠ 首领来袭 · ' + bossNm + extra, '#ff6b8a', 2.2);
@@ -916,7 +969,8 @@ function killBrick(i){
   G.combo++;
   G.comboT = 2.2;
   const mult = comboMult();
-  const scoreMult = mult * (G.weather === 'gold' ? 2 : 1);
+  const fxScore = (G.sceneFx && G.sceneFx.scoreMul) || 1;
+  const scoreMult = mult * (G.weather === 'gold' ? 2 : 1) * fxScore;
   G.score += Math.round(10 * br.maxHp * scoreMult);
   G.ult = Math.min(1, G.ult + 0.020 * stat().ultMul * mult);
 
@@ -1019,8 +1073,9 @@ function killBrick(i){
     }
   }
 
-  // 道具胶囊掉落（星核必掉）
-  if (br.type !== 'boss' && (br.type === 'core' || Math.random() < 0.10)){
+  // 道具胶囊掉落（星核必掉；场景能力「深海宝藏」可翻倍概率）
+  const capChance = 0.10 * ((G.sceneFx && G.sceneFx.capMul) || 1);
+  if (br.type !== 'boss' && (br.type === 'core' || Math.random() < capChance)){
     spawnCapsule(cx, cy);
   }
 }
@@ -3539,6 +3594,11 @@ function drawHUD(){
   }
   if (G.weather !== 'none'){
     txt('天气 · ' + WNAMES[G.weather], W - 30, 84, 12, WCOLS[G.weather], 'right', 700);
+  }
+  if (G.sceneFx){
+    const fx = G.sceneFx;
+    txt('场景 · ' + fx.name + (fx.good ? '（增益）' : '（负面）'), W / 2, 84, 11.5,
+        fx.good ? 'rgba(138,255,193,0.92)' : 'rgba(255,138,154,0.92)', 'center', 700);
   }
 
   // 生命
