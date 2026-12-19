@@ -149,7 +149,7 @@ const UPG = [
   { id:'swarm',  name:'星虫',     tag:'稀有', col:'#ff9ff3', max:3,
     desc:'激光击中砖块有 20% 概率生成一颗临时球。' },
   { id:'magnet',    name:'引力磁场', tag:'普通', col:'#7cf6ff', max:2,
-    desc:'胶囊掉率 +60%，胶囊会朝球拍缓缓漂来。' },
+    desc:'球半径 +2，连击维持时间 +0.8 秒。' },
   { id:'overdrive', name:'超载射线', tag:'普通', col:'#ff9a9a', max:3,
     desc:'激光射速 +25%，激光伤害 +1。' },
   { id:'tempo',     name:'节奏大师', tag:'稀有', col:'#ffd166', max:2,
@@ -429,6 +429,11 @@ const G = {
   lastTheme: '',
   sceneFx: null,
   lastFx: '',
+  campCards: [],
+  pendingCard: null,
+  pendingFromBlind: false,
+  aiming: false,
+  aimX: 0,
   equip: { ball: 0, paddle: 0, trail: 0 },
   skinTab: 'ball',
   skinMsg: '',
@@ -473,7 +478,7 @@ function stat(){
   const fxUlt = (fx && fx.ultMul) || 1;
   return {
     speedMul: Math.pow(0.88, u.slow || 0) * Math.pow(1.18, u.c_speed || 0) * wMul * fxSpeed * Math.pow(1.10, u.risk || 0),
-    radius: Math.max(6, 9 + (u.big || 0) * 4 - (u.c_small || 0) * 2 + ((fx && fx.radiusAdd) || 0)),
+    radius: Math.max(6, 9 + (u.big || 0) * 4 + (u.magnet || 0) * 2 - (u.c_small || 0) * 2 + ((fx && fx.radiusAdd) || 0)),
     dmg: 1 + (u.big || 0) + Math.floor((u.pierce || 0) / 2) + (G.rageBonus || 0),
     pierce: (u.pierce || 0) > 0,
     crit: 0.20 * (u.crit || 0) + ((fx && fx.critAdd) || 0),
@@ -661,6 +666,8 @@ function buildLayer(n){
   G.bossSideT = 4.5;
   G.hiveT = 0;
   G.beamCd = 0.8;
+  G.aimX = 0;
+  G.aiming = false;
   G.layerPat = '';
   G.buff = { wide: 0, laser: 0, slow: 0 };
 
@@ -935,7 +942,7 @@ function buildBoss(n, forcedKind){
   const isDailyBoss = G.runMode === 'daily';
   const bhp = isDailyBoss ? 120
     : (G.runMode === 'campaign' ? Math.round(30 + n * 2.5)
-       : (stageMode() ? 48 + n * 5 : Math.round(24 + n * 4.2)));
+       : (stageMode() ? 48 + n * 5 : Math.round(14 + n * 3.0)));
   const boss = makeBrick((W - bw) / 2, 170, bw, bh, bhp, 'boss');
   boss.kind = (forcedKind !== undefined) ? forcedKind : bossKindFor(n);
   G.bossKind = boss.kind;
@@ -1051,17 +1058,18 @@ function addBall(x, y, stuck, temp){
 
 function launchBalls(){
   const sp = (335 + Math.min(215, Math.max(0, G.layer - 1) * 3.4)) * stat().speedMul * (1 + stat().rageSpeed);
+  const aim = clamp(G.aimX || 0, -1, 1) * 0.85;
   let launched = false;
   for (const b of G.balls){
     if (b.stuck){
-      const a = -Math.PI / 2 + rand(-0.32, 0.32);
+      const a = -Math.PI / 2 + aim + rand(-0.04, 0.04);
       b.vx = Math.cos(a) * sp;
       b.vy = Math.sin(a) * sp;
       b.stuck = false;
       launched = true;
     }
   }
-  if (launched){ sfx(520, 0.09, 'triangle', 0.05, 1.6); vibrate(12); }
+  if (launched){ sfx(520, 0.09, 'triangle', 0.05, 1.6); vibrate(12); G.aiming = false; }
 }
 
 /* ================= 粒子 ================= */
@@ -1105,12 +1113,12 @@ function killBrick(i){
   G.bricks.splice(i, 1);
 
   G.combo++;
-  G.comboT = 2.2;
+  G.comboT = 2.2 + 0.8 * (G.up.magnet || 0);
   const mult = comboMult();
   const fxScore = (G.sceneFx && G.sceneFx.scoreMul) || 1;
   const scoreMult = mult * (G.weather === 'gold' ? 2 : 1) * fxScore * (1 + 0.45 * (G.up.risk || 0));
   G.score += Math.round(10 * br.maxHp * scoreMult);
-  G.ult = Math.min(1, G.ult + 0.020 * stat().ultMul * mult);
+  G.ult = Math.min(1, G.ult + 0.012 * stat().ultMul * mult);   // 超新星充能放慢
 
   const cx = br.x + br.w / 2, cy = br.y + br.h / 2;
   const bcol = brickColor(br);
@@ -1228,11 +1236,17 @@ function killBrick(i){
     }
   }
 
-  // 道具胶囊掉落（星核必掉；闯关模式掉率更高，因为每关没有继承强化、靠掉落拿 buff）
-  let capChance = G.runMode === 'campaign' ? 0.24 : 0.10;
-  capChance *= ((G.sceneFx && G.sceneFx.capMul) || 1) * (1 + 0.6 * (G.up.magnet || 0));
-  if (br.type !== 'boss' && (br.type === 'core' || Math.random() < capChance)){
-    spawnCapsule(cx, cy);
+  // 掉落：只有闯关模式会掉胶囊（无尽 / 每日只能靠选卡获得能力）
+  if (G.runMode === 'campaign' && br.type !== 'boss'){
+    const slotsFull = (G.campCards ? G.campCards.length : 0) >= 3;
+    const capMul = (G.sceneFx && G.sceneFx.capMul) || 1;
+    if (br.type === 'core'){
+      spawnCapsule(cx, cy, slotsFull ? 'buff' : 'card');       // 星核必掉：优先掉卡牌
+    } else {
+      const r = Math.random();
+      if (!slotsFull && r < 0.07) spawnCapsule(cx, cy, 'card');
+      else if (r < 0.07 + 0.20 * capMul) spawnCapsule(cx, cy, 'buff');
+    }
   }
 }
 
@@ -1462,6 +1476,8 @@ function updateBoss(dt){
   if (!boss || boss.hp <= 0){ return; }   // 已阵亡（含核心即死）时不再转阶段/召唤
   const kind = boss.kind || 0;
   const def = BOSSES[kind] || BOSSES[0];
+  // 无尽模式首领由弱到强：0~24 层 bt=0（慢速陨石、无弹幕/小怪），25~49 bt=1，50~74 bt=2，75+ bt=3
+  const bt = G.runMode === 'endless' ? Math.min(3, Math.floor((G.layer - 1) / 25)) : 3;
   G.bossT += dt;
 
   // 阶段：hp < 66% 二阶段，<33% 三阶段
@@ -1473,12 +1489,12 @@ function updateBoss(dt){
     G.shake = 14;
     sfx(200 + phase * 120, 0.25, 'sawtooth', 0.07, 0.6);
     if (phase >= 1){
-      if (kind === 3 || kind === 4 || kind === 6 || kind === 7) bossMinions();
+      if (bt >= 1 && (kind === 3 || kind === 4 || kind === 6 || kind === 7)) bossMinions();
       showBanner('首领狂暴！', def.name + ' · 第 ' + (phase + 1) + ' 阶段', '#ff5d6c', 1.8);
     }
   }
 
-  const speed = (kind === 3 ? 46 : (kind === 9 ? 80 : 62)) + Math.min(40, G.layer * 0.4) + phase * 32;
+  const speed = (kind === 3 ? 46 : (kind === 9 ? 80 : 62)) + Math.min(40, G.layer * 0.4) + phase * (10 + bt * 7);
   boss.x += G.bossDir * speed * dt;
   if (boss.x < 40){ boss.x = 40; G.bossDir = 1; }
   if (boss.x + boss.w > W - 40){ boss.x = W - 40 - boss.w; G.bossDir = -1; }
@@ -1490,34 +1506,35 @@ function updateBoss(dt){
   if (kind === 0) shardBase = 2.4;
   else if (kind === 2) shardBase = 2.6;
   else if (kind === 3) shardBase = 2.0;
-  else if (kind === 4) shardBase = phase >= 2 ? 2.8 : 0;
+  else if (kind === 4) shardBase = (phase >= 2 || bt === 0) ? 2.8 : 0;
   else if (kind === 5) shardBase = 2.4;
   else if (kind === 6) shardBase = 2.2;
   else if (kind === 7) shardBase = 2.8;
   else if (kind === 8) shardBase = 0;
   else if (kind === 9) shardBase = 2.2;
   if (shardBase > 0){
-    const interval = Math.max(0.55, shardBase - phase * 0.55);
+    const slow = bt === 0 ? 1.7 : (bt === 1 ? 1.35 : 1);   // 早期首领陨石更稀疏
+    const interval = Math.max(0.6, (shardBase - phase * (0.25 + bt * 0.1)) * slow);
     if (G.bossT > interval){
       G.bossT = 0;
-      const shots = (kind === 3 ? 2 : 1) + phase;
+      const shots = (kind === 3 ? 2 : 1) + (bt >= 1 ? phase : 0);
       for (let s = 0; s < shots; s++){
         const x = clamp(60 + (W - 120) * Math.random() + (s - (shots - 1) / 2) * 50, 40, W - 40);
         G.shards.push({
           x: x, y: boss.y + boss.h + 10,
-          vy: (kind === 3 ? 140 : 120) + phase * 40,
-          r: (kind === 3 ? 11 : 9) + phase * 2, rot: 0
+          vy: (kind === 3 ? 140 : 120) + phase * (15 + bt * 8),
+          r: (kind === 3 ? 11 : 9) + phase * (bt >= 2 ? 2 : 1), rot: 0
         });
       }
       sfx(150 - phase * 30, 0.2, 'sawtooth', 0.04, 0.6);
     }
   }
 
-  // 扇形弹幕：不同首领从不同阶段开始使用
+  // 扇形弹幕：bt>=1（25 层以后）才启用；不同首领从不同阶段开始使用
   const bulletFrom = kind === 1 || kind === 3 || kind === 8 ? 2 : 1;
-  if (phase >= bulletFrom){
+  if (bt >= 1 && phase >= bulletFrom){
     G.bulletT = (G.bulletT || 0) + dt;
-    const bint = phase === 1 ? 3.0 : 1.9;
+    const bint = (phase === 1 ? 3.0 : 1.9) * (bt === 1 ? 1.3 : 1);
     if (G.bulletT > bint){
       G.bulletT = 0;
       const p = G.paddle;
@@ -1541,10 +1558,11 @@ function updateBoss(dt){
     G.beamCol = kind === 8 ? '#ff5ec4' : '#5ceeff';
     G.beamCd = (G.beamCd || 0) - dt;
     if (G.beamCd <= 0){
-      G.beamCd = kind === 8
+      const bcd = kind === 8
         ? (phase === 0 ? 4.0 : (phase === 1 ? 3.2 : 2.5))
         : (phase === 0 ? 4.4 : (phase === 1 ? 3.5 : 2.7));
-      const cols = 1 + phase;
+      G.beamCd = bcd * (bt === 0 ? 1.8 : (bt === 1 ? 1.35 : 1));
+      const cols = bt === 0 ? 1 : (1 + phase);
       for (let k = 0; k < cols; k++){
         G.beams.push({ x: rand(60, W - 60), warn: 0.95, fire: 0 });
       }
@@ -1562,8 +1580,8 @@ function updateBoss(dt){
     }
   } else if (kind === 3){
     // 熔核巨像：重装慢速，靠重型陨石 + 阶段召唤小怪 + 二阶段弹幕压制
-  } else if (kind === 4 || kind === 7){
-    // 蜂巢母舰 / 深渊海妖：持续孵化小怪（海妖更慢，三阶段一次 2 只）
+  } else if (bt >= 1 && (kind === 4 || kind === 7)){
+    // 蜂巢母舰 / 深渊海妖：持续孵化小怪（bt>=1 即 25 层后才开始孵化）
     G.hiveT = (G.hiveT || 0) + dt;
     const hint = kind === 7
       ? (phase === 0 ? 6.0 : (phase === 1 ? 5.0 : 4.0))
@@ -1670,13 +1688,47 @@ function drawBullets(){
 }
 
 /* ---------- 道具胶囊 ---------- */
-function spawnCapsule(x, y){
-  const c = CAPS[Math.floor(Math.random() * CAPS.length)];
+function spawnCapsule(x, y, forcedType){
+  let c;
+  if (forcedType === 'card'){
+    c = { id:'card', name:'卡牌', col:'#ffe066', ch:'卡' };
+  } else {
+    c = CAPS[Math.floor(Math.random() * CAPS.length)];
+  }
   G.capsules.push({ x: x, y: y, vy: 135, type: c.id, col: c.col, ch: c.ch, name: c.name });
 }
 
 function applyCapsule(c){
   if (!G.buff) G.buff = { wide: 0, laser: 0, slow: 0 };
+
+  // 卡牌胶囊（仅闯关掉落）：获得一张随机卡牌，本关最多 3 张
+  if (c.type === 'card'){
+    if (G.runMode === 'campaign' && G.campCards && G.campCards.length < 3){
+      const pool = UPG.filter(u => (G.up[u.id] || 0) < u.max);
+      if (pool.length){
+        const u = pool[Math.floor(Math.random() * pool.length)];
+        G.campCards.push(u.id);
+        applyUpgrade(u);
+        G.taunt = { text: '获得卡牌：' + u.name + '（' + G.campCards.length + '/3）', t: 2.0, max: 2.0, color: u.col };
+        G.flash = Math.max(G.flash, 0.25);
+        G.parts.push({
+          isText: true, text: '卡牌 · ' + u.name, x: G.paddle.x, y: G.paddle.y - 46,
+          vy: -62, life: 1.1, max: 1.1, color: u.col, size: 17
+        });
+        sfx(980, 0.14, 'triangle', 0.07, 1.5);
+        vibrate(25);
+        return;
+      }
+    }
+    G.score += 60;
+    G.parts.push({
+      isText: true, text: '卡槽已满 +60', x: G.paddle.x, y: G.paddle.y - 46,
+      vy: -62, life: 1.0, max: 1.0, color: '#ffe066', size: 15
+    });
+    sfx(600, 0.08, 'triangle', 0.05, 1.2);
+    return;
+  }
+
   if (c.type === 'wide') G.buff.wide = 14;
   else if (c.type === 'laser') G.buff.laser = 12;
   else if (c.type === 'slow') G.buff.slow = 7;
@@ -1706,11 +1758,6 @@ function updateCapsules(dt){
   for (let i = G.capsules.length - 1; i >= 0; i--){
     const c = G.capsules[i];
     c.y += c.vy * dt;
-    // 引力磁场：胶囊缓缓朝球拍漂移
-    if ((G.up.magnet || 0) > 0 && c.y < p.y){
-      const pull = 60 + 40 * G.up.magnet;
-      c.x += clamp(p.x - c.x, -1, 1) * pull * dt;
-    }
     if (c.y > H + 30){ G.capsules.splice(i, 1); continue; }
     if (c.y + 14 >= p.y && c.y - 14 <= p.y + p.h &&
         c.x + 18 >= p.x - p.w / 2 && c.x - 18 <= p.x + p.w / 2){
@@ -1802,6 +1849,19 @@ function drawCapsuleIcon(type){
     ctx.moveTo(-5.5, -6.5); ctx.lineTo(5.5, 6.5);
     ctx.moveTo(5.5, -6.5); ctx.lineTo(-5.5, 6.5);
     ctx.stroke();
+  } else if (type === 'card'){
+    // 卡牌：小卡框 + 星标
+    ctx.strokeStyle = '#061420'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -8); ctx.lineTo(5, -8); ctx.lineTo(6, 7); ctx.lineTo(-5, 7); ctx.closePath(); ctx.stroke();
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++){
+      const a = k * Math.PI / 4 - Math.PI / 2;
+      const r = k % 2 === 0 ? 4.2 : 1.8;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
   } else if (type === 'shield'){
     // 盾牌
     ctx.beginPath();
@@ -1883,7 +1943,9 @@ function loseLife(){
 function respawnBall(){
   G.balls.length = 0;
   G.paddle.stun = 0;
-  G.balls.push(addBall(G.paddle.x, G.paddle.y - 30, true));
+  G.aimX = 0;
+  G.aiming = false;
+  addBall(G.paddle.x, G.paddle.y - 30, true);   // addBall 内部已 push，勿重复入数组
 }
 
 function gameOver(victory){
@@ -1936,7 +1998,7 @@ function endlessWin(){
 
 function layerCleared(){
   G.score += 120 * G.layer;
-  G.ult = Math.min(1, G.ult + 0.15);
+  G.ult = Math.min(1, G.ult + 0.07);   // 超新星充能放慢
 
   // 通关回血（heal 卡）
   const hlv = (G.up.heal || 0);
@@ -2028,10 +2090,41 @@ function advanceStage(){
   G.mode = 'play';
 }
 
+function campaignBossAt(n){
+  const c = CAMPAIGN[n - 1];
+  return !!(c && c.boss);
+}
+function rollBossCards(){
+  const pool = UPG.filter(u => (G.up[u.id] || 0) < u.max);
+  const picks = [];
+  const bag = pool.slice();
+  while (picks.length < 3 && bag.length){
+    const i = Math.floor(Math.random() * bag.length);
+    picks.push(bag.splice(i, 1)[0]);
+  }
+  return picks;
+}
+function enterBossDraft(){
+  G.cards = rollBossCards();
+  G.hover = -1;
+  G.mode = 'bossdraft';
+}
+function bossDraftPick(i){
+  const u = G.cards[i];
+  if (!u) return;
+  G.campCards = [u.id];
+  G.mode = 'play';
+  buildLayer(G.layer);
+  applyUpgrade(u);
+  showBanner('获得卡牌：' + u.name, u.desc, u.col, 2.2);
+  sfx(880, 0.12, 'triangle', 0.06, 1.5);
+}
+
 // 闯关模式：进入下一关时完全重置（强化 / 生命 / 临时道具都不继承）
 function nextCampaignStage(){
   G.layer++;
   G.up = {};
+  G.campCards = [];
   G.lives = 3;
   G.rageBonus = 0;
   G.ult = 0;
@@ -2043,8 +2136,12 @@ function nextCampaignStage(){
   G.portals = [];
   G.beams = [];
   buildLayer(G.layer);
+  if (campaignBossAt(G.layer)){
+    enterBossDraft();
+    return;
+  }
   G.mode = 'play';
-  showBanner('第 ' + (G.layer - 1) + ' 关 通过！', '第 ' + G.layer + ' 关 · 每关独立 · 击碎砖块掉落临时强化', '#ffd166', 2.0);
+  showBanner('第 ' + (G.layer - 1) + ' 关 通过！', '第 ' + G.layer + ' 关 · 每关独立 · 击碎砖块掉落卡牌/强化', '#ffd166', 2.0);
 }
 
 function finishCard(){
@@ -2086,14 +2183,56 @@ function openBlind(){
     showBanner('盲盒：诅咒「' + c.name + '」', c.desc, '#ff5d6c', 2.6);
   } else if (upPool.length){
     const u = upPool[Math.floor(Math.random() * upPool.length)];
-    applyUpgrade(u);
-    finishCard();
     G.flash = 0.35;
     sfx(980, 0.15, 'triangle', 0.07, 1.5);
-    showBanner('盲盒：强化「' + u.name + '」', u.desc, u.col, 2.6);
+    tryAcquireUpgrade(u, true);
   } else {
     finishCard();
   }
+}
+
+// 无尽 / 每日：卡牌最多 4 个槽位（按不同卡牌种类计；重复卡只叠等级不占新槽）
+function cardSlotsUsed(){
+  let n = 0;
+  for (const u of UPG){ if ((G.up[u.id] || 0) > 0) n++; }
+  return n;
+}
+function tryAcquireUpgrade(u, fromBlind){
+  const isNew = !(G.up[u.id] > 0);
+  const full = cardSlotsUsed() >= 4;
+  if (!isNew || !full){
+    applyUpgrade(u);
+    finishCard();
+    if (fromBlind) showBanner('盲盒：强化「' + u.name + '」', u.desc, u.col, 2.6);
+    return;
+  }
+  // 4 个卡槽已满且是新卡：进入「替换 / 放弃」选择界面
+  G.pendingCard = u;
+  G.pendingFromBlind = !!fromBlind;
+  G.cards = UPG.filter(x => (G.up[x.id] || 0) > 0);
+  G.hover = -1;
+  G.mode = 'replace';
+  sfx(520, 0.1, 'triangle', 0.05, 1.1);
+}
+function replacePick(idx){
+  const nc = G.pendingCard;
+  if (!nc) return;
+  if (idx < 0){                                  // 放弃新卡
+    G.pendingCard = null; G.pendingFromBlind = false;
+    finishCard();
+    showBanner('放弃新卡', '保留原有 4 张卡牌', '#9db4ff', 1.6);
+    return;
+  }
+  const old = G.cards[idx];
+  if (!old) return;
+  G.up[old.id] = 0;
+  for (const b of G.balls) if (!b.stuck) b.r = stat().radius * (b.temp ? 0.72 : 1);
+  G.paddle.w = Math.max(64, basePaddleW() + stat().wideBonus);
+  applyUpgrade(nc);
+  G.pendingCard = null; G.pendingFromBlind = false;
+  finishCard();
+  showBanner('替换：' + old.name + ' → ' + nc.name, nc.desc, nc.col, 2.6);
+  sfx(980, 0.1, 'triangle', 0.06, 1.4);
 }
 
 function applyCard(u){
@@ -2118,8 +2257,7 @@ function applyCard(u){
     return;
   }
 
-  applyUpgrade(u);
-  finishCard();
+  tryAcquireUpgrade(u, false);
 }
 
 function startRun(mode, startStage){
@@ -2174,6 +2312,11 @@ function startRun(mode, startStage){
   G.portals = [];
   G.rageBonus = 0;
   G.killCount = 0;
+  G.campCards = [];
+  G.pendingCard = null;
+  G.pendingFromBlind = false;
+  G.aiming = false;
+  G.aimX = 0;
   G.paddle.x = W / 2;
   G.paddle.tx = W / 2;
   G.paddle.stun = 0;
@@ -2181,6 +2324,8 @@ function startRun(mode, startStage){
   if (stageMode()) takeSnapshot();
   buildLayer(start);
   G.mode = 'play';
+  // 闯关首领关：开局进入「随机三选一」卡牌界面
+  if (G.runMode === 'campaign' && campaignBossAt(start)) enterBossDraft();
 }
 
 function restart(){ startRun(G.runMode || 'endless'); }
@@ -2203,6 +2348,10 @@ function goMenu(){
   G.pauseT = 0;
   G.campSnap = null;
   G.customRows = null;
+  G.campCards = [];
+  G.pendingCard = null;
+  G.aiming = false;
+  G.aimX = 0;
   G.selectMode = 'campaign';
   buildLayer(1);
   G.mode = 'menu';
@@ -2242,11 +2391,12 @@ function retryCampaign(){
 function supernova(){
   if (G.ult < 1) return;
   G.ult = 0;
-  G.flash = 0.9;
-  G.shake = 22;
-  ring(W / 2, H * 0.45, '#a5f3ff', 20, 620, 0.55);
-  const dmg = 4 + G.layer * 0.6;
-  for (const br of G.bricks) damageBrick(br, dmg);
+  G.flash = 0.6;
+  G.shake = 16;
+  ring(W / 2, H * 0.45, '#a5f3ff', 20, 520, 0.5);
+  // 超新星已弱化：伤害随层数缓慢成长，首领只吃 50%
+  const dmg = 1.6 + G.layer * 0.06;
+  for (const br of G.bricks) damageBrick(br, br.type === 'boss' ? dmg * 0.5 : dmg);
   for (let i = G.shards.length - 1; i >= 0; i--){
     burst(G.shards[i].x, G.shards[i].y, '#ff4d5e', 8, 1);
     G.shards.splice(i, 1);
@@ -4342,13 +4492,21 @@ function drawHUD(){
   txt(String(G.score), W / 2, 50, 26, '#ffffff', 'center', 800);
   ctx.restore();
 
-  // 第二行：诅咒 / 每日 / 天气
+  // 第二行：诅咒 / 每日 / 卡牌 / 天气
   const cc = stat().curseCount;
+  let lx = 30;
   if (cc > 0){
-    txt('诅咒 ×' + cc, 30, 84, 12, 'rgba(255,130,150,0.88)', 'left', 700);
+    txt('诅咒 ×' + cc, lx, 84, 12, 'rgba(255,130,150,0.88)', 'left', 700);
+    lx += 58;
   }
   if (G.runMode === 'daily'){
-    txt('每日挑战', cc > 0 ? 118 : 30, 84, 12, 'rgba(255,209,102,0.9)', 'left', 700);
+    txt('每日', lx, 84, 12, 'rgba(255,209,102,0.9)', 'left', 700);
+    lx += 36;
+  }
+  if (G.runMode === 'campaign'){
+    txt('卡牌 ' + (G.campCards ? G.campCards.length : 0) + '/3', lx, 84, 12, 'rgba(160,235,255,0.9)', 'left', 700);
+  } else if (G.runMode === 'endless' || G.runMode === 'daily'){
+    txt('卡牌 ' + cardSlotsUsed() + '/4', lx, 84, 12, 'rgba(160,235,255,0.9)', 'left', 700);
   }
   if (G.weather !== 'none'){
     txt('天气 · ' + WNAMES[G.weather], W - 30, 84, 12, WCOLS[G.weather], 'right', 700);
@@ -4615,15 +4773,70 @@ function deadBtn(){ return { x: W / 2 - 120, y: H * 0.63, w: 240, h: 68 }; }
 function deadMenuBtn(){ return { x: W / 2 - 80, y: H * 0.85, w: 160, h: 40 }; }
 
 function drawMenu(){
-  ctx.fillStyle = 'rgba(3,4,10,0.74)';
+  ctx.fillStyle = 'rgba(3,4,10,0.55)';
   ctx.fillRect(0, 0, W, H);
 
-  const pulse = 0.75 + 0.25 * Math.sin(G.t * 2);
+  // ===== 初始界面动态光影 =====
+  // 流动极光光晕
+  for (let i = 0; i < 3; i++){
+    const ax = W * (0.25 + 0.25 * i) + Math.sin(G.t * 0.6 + i * 2.1) * 70;
+    const ay = H * 0.22 + Math.cos(G.t * 0.5 + i * 1.7) * 34;
+    const rad = 180 + 30 * Math.sin(G.t * 0.8 + i);
+    const ag = ctx.createRadialGradient(ax, ay, 10, ax, ay, rad);
+    const cstr = ['92,238,255', '197,139,255', '255,94,196'][i];
+    ag.addColorStop(0, 'rgba(' + cstr + ',0.17)');
+    ag.addColorStop(1, 'rgba(' + cstr + ',0)');
+    ctx.fillStyle = ag;
+    ctx.fillRect(ax - rad, ay - rad, rad * 2, rad * 2);
+  }
+  // 标题背后旋转光束
+  ctx.save();
+  ctx.translate(W / 2, H * 0.24);
+  ctx.rotate(G.t * 0.32);
+  for (let i = 0; i < 6; i++){
+    ctx.rotate(Math.PI / 3);
+    const lg = ctx.createLinearGradient(0, 0, 290, 0);
+    lg.addColorStop(0, 'rgba(120,220,255,0.13)');
+    lg.addColorStop(1, 'rgba(120,220,255,0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(290, -26); ctx.lineTo(290, 26); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  // 上升光粒
+  for (let i = 0; i < 20; i++){
+    const px = ((i * 83 + Math.sin(G.t * 0.7 + i) * 30) % W + W) % W;
+    const py = H - ((i * 127 + G.t * (25 + (i % 5) * 12)) % (H + 60)) + 20;
+    const pa = 0.22 + 0.4 * (0.5 + 0.5 * Math.sin(G.t * 2 + i));
+    const pcol = ['92,238,255', '197,139,255', '255,94,196'][i % 3];
+    ctx.fillStyle = 'rgba(' + pcol + ',' + pa + ')';
+    ctx.beginPath(); ctx.arc(px, py, 1.4 + (i % 3) * 0.7, 0, TAU); ctx.fill();
+  }
+  // 标题：渐变流光 + 呼吸辉光
+  const pulse = 0.7 + 0.3 * Math.sin(G.t * 2.4);
   ctx.save();
   ctx.shadowColor = '#5ceeff';
-  ctx.shadowBlur = 40 * pulse;
-  txt('碎星者', W / 2, H * 0.26, 72, '#eafcff', 'center', 900);
+  ctx.shadowBlur = 36 * pulse;
+  const tg = ctx.createLinearGradient(W / 2 - 170, 0, W / 2 + 170, 0);
+  const shimmer = 0.5 + 0.5 * Math.sin(G.t * 1.6);
+  tg.addColorStop(0, '#8ef4ff');
+  tg.addColorStop(Math.max(0.02, Math.min(0.98, 0.25 + shimmer * 0.5)), '#ffffff');
+  tg.addColorStop(1, '#c58bff');
+  ctx.font = '900 72px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = tg;
+  ctx.fillText('碎星者', W / 2, H * 0.26);
   ctx.restore();
+
+  // 动态扫光装饰线
+  const dlw = 150 + 40 * Math.sin(G.t * 2);
+  const dg = ctx.createLinearGradient(W / 2 - dlw, 0, W / 2 + dlw, 0);
+  dg.addColorStop(0, 'rgba(92,238,255,0)');
+  dg.addColorStop(0.5, 'rgba(150,230,255,0.85)');
+  dg.addColorStop(1, 'rgba(197,139,255,0)');
+  ctx.fillStyle = dg;
+  ctx.fillRect(W / 2 - dlw, H * 0.378, dlw * 2, 1.6);
 
   txt('S T A R B R E A K E R', W / 2, H * 0.305, 14, 'rgba(140,200,255,0.75)', 'center', 700);
   txt('肉鸽 · 打砖块 · 闯关 / 无限', W / 2, H * 0.335, 14, 'rgba(200,160,255,0.82)', 'center', 600);
@@ -4631,8 +4844,8 @@ function drawMenu(){
   const bs = menuButtons();
 
   const prim = [
-    { r: bs.campaign, title: '闯 关 模 式', sub: '12 关 · 每关独立 · 砖块掉强化', c1: '#ffb347', c2: '#ff5e8a', tc: '#fff1d6', sc: 'rgba(255,230,190,0.82)' },
-    { r: bs.endless,  title: '无 限 模 式', sub: '100 层 · 先易后难 · 每局不同', c1: '#38e6ff', c2: '#a78bfa', tc: '#e6fbff', sc: 'rgba(200,225,255,0.82)' }
+    { r: bs.campaign, title: '闯 关 模 式', sub: '12 关 · 每关独立 · 掉卡牌/强化', c1: '#ffb347', c2: '#ff5e8a', tc: '#fff1d6', sc: 'rgba(255,230,190,0.82)' },
+    { r: bs.endless,  title: '无 限 模 式', sub: '100 层 · 先易后难 · 4 卡槽构筑', c1: '#38e6ff', c2: '#a78bfa', tc: '#e6fbff', sc: 'rgba(200,225,255,0.82)' }
   ];
   for (const it of prim){
     const b = it.r;
@@ -4736,7 +4949,7 @@ function drawSelect(){
 
   txt(isDaily ? '每 日 挑 战' : '闯 关 模 式', W / 2, 74, 42, isDaily ? '#ffd166' : '#ffb347', 'center', 900);
   txt(isDaily ? '共 5 关 · 每天随机主题与关卡 · 第 5 关随机首领 · 可自选关卡'
-              : '自选关卡 · 每关独立 · 碎砖掉临时强化 · 第 5/10/12 关首领战',
+              : '自选关卡 · 每关独立 · 碎砖掉卡牌/强化 · 第 5/10/12 关首领战',
       W / 2, 120, 14, 'rgba(180,205,235,0.85)', 'center', 600);
 
   let info = '';
@@ -5229,10 +5442,17 @@ function drawDraft(){
   ctx.fillStyle = 'rgba(3,5,12,0.86)';
   ctx.fillRect(0, 0, W, H);
 
-  txt(stageMode() ? '第 ' + G.layer + ' 关 已通过' : '第 ' + G.layer + ' 层 已粉碎', W / 2, H * 0.10, 24, '#8fd8ff', 'center', 800);
-  txt('选择一项强化', W / 2, H * 0.155, 34, '#ffffff', 'center', 900);
-  txt('分数 ' + G.score, W / 2, H * 0.20, 16, 'rgba(180,200,230,0.7)', 'center', 600);
-  txt('⚠ 有概率触发「命运逆转」：强化变诅咒 · 盲盒 55% 强化 / 45% 诅咒', W / 2, H * 0.228, 12, 'rgba(255,150,170,0.8)', 'center', 600);
+  const isBD = G.mode === 'bossdraft';
+  txt(isBD ? ('第 ' + G.layer + ' 关 · 首 领 战')
+           : (stageMode() ? '第 ' + G.layer + ' 关 已通过' : '第 ' + G.layer + ' 层 已粉碎'),
+      W / 2, H * 0.10, 24, '#8fd8ff', 'center', 800);
+  txt(isBD ? '开局选择 1 张卡牌' : '选择一项强化', W / 2, H * 0.155, 34, '#ffffff', 'center', 900);
+  txt(isBD ? ('本关卡牌上限 3 张 · 当前 ' + (G.campCards ? G.campCards.length : 0) + '/3')
+           : ('分数 ' + G.score),
+      W / 2, H * 0.20, 16, 'rgba(180,200,230,0.7)', 'center', 600);
+  txt(isBD ? '碎砖还能掉落卡牌与临时强化 · 每关独立重置'
+           : '⚠ 有概率触发「命运逆转」：强化变诅咒 · 盲盒 55% 强化 / 45% 诅咒',
+      W / 2, H * 0.228, 12, isBD ? 'rgba(160,220,255,0.85)' : 'rgba(255,150,170,0.8)', 'center', 600);
 
   G.cards.forEach((u, i) => {
     const r = cardRect(i);
@@ -5307,6 +5527,86 @@ function drawDraft(){
       txt('✦ 点击开启盲盒 ✦', r.x + r.w - 22, r.y + r.h - 26, 13, 'rgba(255,227,154,0.9)', 'right', 700);
     }
   });
+}
+
+/* ---------- 卡槽替换界面（无尽/每日 4 槽满时） ---------- */
+function wrapText(s, x, y, maxW, lineH, size, color, weight){
+  ctx.font = (weight || 600) + ' ' + size + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  let line = '', yy = y;
+  for (const ch of s){
+    if (ctx.measureText(line + ch).width > maxW && line){
+      ctx.fillText(line, x, yy);
+      line = ch;
+      yy += lineH;
+    } else line += ch;
+  }
+  if (line) ctx.fillText(line, x, yy);
+}
+function replaceCardRect(i){
+  const w = 250, h = 150, gx = 20, gy = 16;
+  const x0 = (W - (2 * w + gx)) / 2;
+  const y0 = 320;
+  const col = i % 2, row = Math.floor(i / 2);
+  return { x: x0 + col * (w + gx), y: y0 + row * (h + gy), w: w, h: h };
+}
+function replaceSkipBtn(){ return { x: W / 2 - 110, y: 662, w: 220, h: 54 }; }
+function drawReplace(){
+  ctx.fillStyle = 'rgba(3,5,12,0.94)';
+  ctx.fillRect(0, 0, W, H);
+  txt('卡 槽 已 满', W / 2, 62, 38, '#ffd166', 'center', 900);
+  txt('当前已有 4 张卡牌 · 选择一张替换，或放弃新卡', W / 2, 104, 14, 'rgba(190,210,240,0.85)', 'center', 600);
+
+  // 新卡预览
+  const nc = G.pendingCard;
+  if (nc){
+    const nx = W / 2 - 190, ny = 132, nw = 380, nh = 112;
+    ctx.fillStyle = 'rgba(10,14,30,0.94)';
+    roundRect(nx, ny, nw, nh, 16); ctx.fill();
+    const g = ctx.createLinearGradient(nx, ny, nx + nw, ny + nh);
+    g.addColorStop(0, hexA(nc.col, 0.28));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    roundRect(nx, ny, nw, nh, 16); ctx.fill();
+    ctx.strokeStyle = hexA(nc.col, 0.95); ctx.lineWidth = 2;
+    roundRect(nx, ny, nw, nh, 16); ctx.stroke();
+    txt('新 卡', nx + 20, ny + 24, 12, 'rgba(255,209,102,0.9)', 'left', 800);
+    txt(nc.name, nx + 20, ny + 50, 24, '#ffffff', 'left', 800);
+    txt(nc.tag, nx + nw - 20, ny + 24, 12, hexA(nc.col, 0.95), 'right', 700);
+    wrapText(nc.desc, nx + 20, ny + 82, nw - 40, 18, 14, 'rgba(210,225,250,0.88)');
+  }
+
+  txt('已有卡牌（点击替换）', W / 2, 296, 16, '#8fd8ff', 'center', 800);
+  G.cards.forEach((u, i) => {
+    const r = replaceCardRect(i);
+    const hov = G.hover === i;
+    const lv = (G.up[u.id] || 0);
+    ctx.fillStyle = 'rgba(10,14,30,0.92)';
+    roundRect(r.x, r.y, r.w, r.h, 14); ctx.fill();
+    const g = ctx.createLinearGradient(r.x, r.y, r.x + r.w * 0.9, r.y + r.h);
+    g.addColorStop(0, hexA(u.col, hov ? 0.28 : 0.15));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    roundRect(r.x, r.y, r.w, r.h, 14); ctx.fill();
+    ctx.strokeStyle = hexA(u.col, hov ? 1 : 0.55);
+    ctx.lineWidth = hov ? 2.4 : 1.4;
+    roundRect(r.x, r.y, r.w, r.h, 14); ctx.stroke();
+    ctx.fillStyle = u.col;
+    roundRect(r.x + 16, r.y + 18, 4, 30, 2); ctx.fill();
+    txt(u.name, r.x + 30, r.y + 28, 20, '#ffffff', 'left', 800);
+    txt(u.tag + ' · Lv.' + lv, r.x + 30, r.y + 52, 11, hexA(u.col, 0.95), 'left', 700);
+    txt('点击替换', r.x + r.w - 16, r.y + 28, 11, hov ? '#ffd166' : 'rgba(160,190,230,0.55)', 'right', 700);
+    wrapText(u.desc, r.x + 18, r.y + 84, r.w - 36, 18, 13, 'rgba(206,221,246,0.86)');
+  });
+
+  const sb = replaceSkipBtn();
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  roundRect(sb.x, sb.y, sb.w, sb.h, 14); ctx.fill();
+  ctx.strokeStyle = 'rgba(150,180,230,0.5)'; ctx.lineWidth = 1.5;
+  roundRect(sb.x, sb.y, sb.w, sb.h, 14); ctx.stroke();
+  txt('放 弃 新 卡（保留原卡）', W / 2, sb.y + sb.h / 2 + 1, 16, 'rgba(210,225,250,0.9)', 'center', 700);
 }
 
 function runRating(){
@@ -5405,6 +5705,41 @@ function drawDead(){
   ctx.globalAlpha = 1;
 }
 
+/* ---------- 发射方向瞄准箭头 ---------- */
+function drawAim(){
+  const stuck = G.balls.find(b => b.stuck);
+  if (!stuck) return;
+  const a = -Math.PI / 2 + clamp(G.aimX || 0, -1, 1) * 0.85;
+  const x0 = stuck.x, y0 = stuck.y;
+  const len = 118;
+  const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len;
+  const col = ballSkin().hit || '#8ef4ff';
+  ctx.save();
+  ctx.strokeStyle = hexA(col, 0.85);
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 7]);
+  ctx.lineDashOffset = -G.t * 50;
+  ctx.shadowColor = col; ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(x1 + Math.cos(a) * 15, y1 + Math.sin(a) * 15);
+  ctx.lineTo(x1 + Math.cos(a + 2.5) * 11, y1 + Math.sin(a + 2.5) * 11);
+  ctx.lineTo(x1 + Math.cos(a - 2.5) * 11, y1 + Math.sin(a - 2.5) * 11);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // 角度弧线
+  ctx.save();
+  ctx.strokeStyle = hexA(col, 0.45);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x0, y0, 44, -Math.PI / 2 - 0.85, -Math.PI / 2 + 0.85);
+  ctx.stroke();
+  ctx.restore();
+  txt('拖动瞄准 · 松开发射', clamp(x0, 96, W - 96), y0 - 58, 12, 'rgba(190,225,255,0.85)', 'center', 600);
+}
+
 /* ================= 渲染主循环 ================= */
 function render(){
   ctx.setTransform(tfx, 0, 0, tfy, 0, 0);
@@ -5428,6 +5763,7 @@ function render(){
   drawParts();
   if (!overlayMode && G.mode !== 'dead') drawPaddle();
   if (!overlayMode) drawBalls();
+  if (G.mode === 'play') drawAim();
   if (G.mode === 'play' || G.mode === 'draft') drawFog();
   if (!overlayMode && G.mode !== 'dead') drawBanner();
 
@@ -5436,7 +5772,8 @@ function render(){
   if (G.mode === 'menu') drawMenu();
   if (G.mode === 'select') drawSelect();
   if (G.mode === 'skins') drawSkins();
-  if (G.mode === 'draft') drawDraft();
+  if (G.mode === 'draft' || G.mode === 'bossdraft') drawDraft();
+  if (G.mode === 'replace') drawReplace();
   if (G.mode === 'dead') drawDead();
   if (G.mode === 'editor') drawEditor();
 
@@ -5549,6 +5886,30 @@ function onDown(x, y){
     return;
   }
 
+  if (G.mode === 'bossdraft'){
+    const i = hitCard(x, y);
+    if (i >= 0){
+      bossDraftPick(i);
+      G.hover = -1;
+    }
+    return;
+  }
+
+  if (G.mode === 'replace'){
+    for (let i = 0; i < Math.min(4, G.cards.length); i++){
+      if (inRect(x, y, replaceCardRect(i))){
+        replacePick(i);
+        G.hover = -1;
+        return;
+      }
+    }
+    if (inRect(x, y, replaceSkipBtn())){
+      replacePick(-1);
+      G.hover = -1;
+    }
+    return;
+  }
+
   // play
   // 暂停按钮
   if (Math.hypot(x - PAUSE_BTN.x, y - PAUSE_BTN.y) < PAUSE_BTN.r + 10){
@@ -5561,8 +5922,14 @@ function onDown(x, y){
     return;
   }
 
+  // 球在拍上：进入瞄准状态（按住拖动选方向，松开手指/鼠标发射）
+  if (G.balls.some(b => b.stuck)){
+    G.aiming = true;
+    G.aimX = clamp((x - G.paddle.x) / 170, -1, 1);
+    return;
+  }
+
   G.paddle.tx = x;
-  launchBalls();
 }
 
 cv.addEventListener('pointerdown', e => {
@@ -5577,23 +5944,42 @@ cv.addEventListener('pointermove', e => {
     if (G.painting) paintAt(p.x, p.y);
     return;
   }
-  if (G.mode === 'draft'){
+  if (G.mode === 'draft' || G.mode === 'bossdraft'){
     G.hover = hitCard(p.x, p.y);
     return;
   }
+  if (G.mode === 'replace'){
+    G.hover = -1;
+    for (let i = 0; i < Math.min(4, G.cards.length); i++){
+      if (inRect(p.x, p.y, replaceCardRect(i))){ G.hover = i; break; }
+    }
+    return;
+  }
   if (G.mode === 'play'){
+    if (G.balls.some(b => b.stuck)){
+      G.aimX = clamp((p.x - G.paddle.x) / 170, -1, 1);
+      return;
+    }
     G.paddle.tx = p.x;
   }
 }, { passive: true });
 
 cv.addEventListener('pointerup', e => {
   G.painting = false;
-  if (G.mode === 'draft') G.hover = -1;
+  if (G.mode === 'draft' || G.mode === 'bossdraft' || G.mode === 'replace') G.hover = -1;
+  if (G.mode === 'play' && G.aiming){
+    G.aiming = false;
+    launchBalls();
+  }
 }, { passive: true });
 
 cv.addEventListener('pointercancel', () => {
   G.painting = false;
-  if (G.mode === 'draft') G.hover = -1;
+  if (G.mode === 'draft' || G.mode === 'bossdraft' || G.mode === 'replace') G.hover = -1;
+  if (G.mode === 'play' && G.aiming){
+    G.aiming = false;
+    launchBalls();
+  }
 }, { passive: true });
 
 // 阻止移动端双指缩放/滚动
@@ -5612,6 +5998,8 @@ addEventListener('keydown', e => {
       G.mode = 'menu';
     } else if ((G.mode === 'select' || G.mode === 'skins') && e.key === 'Escape'){
       goMenu();
+    } else if (G.mode === 'replace' && e.key === 'Escape'){
+      replacePick(-1);
     }
     return;
   }
@@ -5623,9 +6011,11 @@ addEventListener('keydown', e => {
   if (G.pauseT > 0) return;
 
   if (e.key === 'ArrowLeft' || e.key === 'a'){
-    G.paddle.tx = clamp(G.paddle.tx - 36, 0, W);
+    if (G.mode === 'play' && G.balls.some(b => b.stuck)) G.aimX = clamp((G.aimX || 0) - 0.15, -1, 1);
+    else G.paddle.tx = clamp(G.paddle.tx - 36, 0, W);
   } else if (e.key === 'ArrowRight' || e.key === 'd'){
-    G.paddle.tx = clamp(G.paddle.tx + 36, 0, W);
+    if (G.mode === 'play' && G.balls.some(b => b.stuck)) G.aimX = clamp((G.aimX || 0) + 0.15, -1, 1);
+    else G.paddle.tx = clamp(G.paddle.tx + 36, 0, W);
   } else if (e.key === ' ' || e.key === 'Enter'){
     if (G.mode === 'play') launchBalls();
     else if (G.mode === 'menu') restart();
@@ -5633,12 +6023,20 @@ addEventListener('keydown', e => {
       if (stageMode() && !G.victory) retryCampaign();
       else restart();
     }
-    else if (G.mode === 'draft' && G.cards.length){
-      // 键盘：1/2/3 选卡
+    else if (G.mode === 'bossdraft' && G.cards.length){
+      bossDraftPick(0);
     }
-  } else if (G.mode === 'draft' && (e.key === '1' || e.key === '2' || e.key === '3')){
+    else if (G.mode === 'replace'){
+      replacePick(-1);
+    }
+  } else if ((G.mode === 'draft' || G.mode === 'bossdraft') && (e.key === '1' || e.key === '2' || e.key === '3')){
     const i = parseInt(e.key, 10) - 1;
-    if (G.cards[i]) applyCard(G.cards[i]);
+    if (G.cards[i]){
+      if (G.mode === 'bossdraft') bossDraftPick(i);
+      else applyCard(G.cards[i]);
+    }
+  } else if (G.mode === 'replace' && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')){
+    replacePick(parseInt(e.key, 10) - 1);
   } else if (e.key === 'q' || e.key === 'Q'){
     if (G.mode === 'play') supernova();
   }
